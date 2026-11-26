@@ -1,4 +1,4 @@
-// app/api/auctions/[productId]/auto-bid/route.ts — Migrated to AWS DynamoDB (EcommerceAndOrders Table)
+// app/api/auctions/[id]/auto-bid/route.ts — Migrated to AWS DynamoDB (EcommerceAndOrders Table)
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/firebaseAdmin';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -10,11 +10,11 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(
   request: NextRequest,
-  props: { params: Promise<{ productId: string }> }
+  props: { params: Promise<{ id?: string; productId?: string }> }
 ) {
   try {
     const resolvedParams = await props.params;
-    const { productId } = resolvedParams;
+    const productId = resolvedParams.id || resolvedParams.productId || '';
     const body = await request.json().catch(() => ({}));
     const maxCeilingPaise = Number(body.maxCeilingPaise);
     const isActive = Boolean(body.isActive);

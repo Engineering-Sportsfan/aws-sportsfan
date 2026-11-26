@@ -51,15 +51,18 @@ export interface VisualRecognitionPayload {
 }
 
 // ─── GET /api/visible-recognition ───────────────────────────────────────────
-// Query params: matchId (optional), momentId (optional), targetUserId (optional)
+// Query params: matchId (optional), auctionId (optional), momentId (optional), targetUserId (optional)
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const rawMatchId = searchParams.get("matchId");
+  const rawAuctionId = searchParams.get("auctionId");
+  const effectiveRawMatchId = rawAuctionId || rawMatchId;
+  const isAuction = Boolean(rawAuctionId || (rawMatchId && (/^AUC[#-]/i.test(rawMatchId) || String(rawMatchId).startsWith("AUCTION#"))));
   const rawMomentId = searchParams.get("momentId");
   const rawEngagementId = searchParams.get("engagementId");
   const targetUserId = searchParams.get("targetUserId");
 
-  const cleanMatchId = rawMatchId ? rawMatchId.trim().replace(/^MATCH[#-]/i, "") : null;
+  const cleanMatchId = effectiveRawMatchId ? effectiveRawMatchId.trim().replace(/^(MATCH|AUCTION)[#-]/i, "") : null;
   const cleanMomentId = rawMomentId ? rawMomentId.trim().replace(/^MOMENT[#-]/i, "") : null;
   const cleanEngagementIdFilter = rawEngagementId
     ? rawEngagementId.trim().replace(/^ENGAGEMENT#/i, "").replace(/^LOOP#/i, "")
@@ -69,10 +72,10 @@ export async function GET(req: NextRequest) {
     ? Array.from(
         new Set(
           [
-            `MATCH#${cleanMatchId}`,
+            isAuction ? `AUCTION#${cleanMatchId}` : `MATCH#${cleanMatchId}`,
             cleanMatchId,
-            rawMatchId ? rawMatchId.trim() : null,
-            `MATCH-${cleanMatchId}`,
+            effectiveRawMatchId ? effectiveRawMatchId.trim() : null,
+            isAuction ? `AUC-${cleanMatchId}` : `MATCH-${cleanMatchId}`,
           ].filter(Boolean) as string[]
         )
       )
@@ -327,9 +330,13 @@ async function handleSaveRecognition(req: NextRequest, isExplicitEdit: boolean) 
       status = "dispatched",
     } = body;
 
-    if (!matchId || !momentId || !headline || !message) {
+    const rawParentId = (body as any).auctionId || matchId;
+    const isAuction = Boolean((body as any).auctionId || (matchId && (/^AUC[#-]/i.test(matchId) || String(matchId).startsWith("AUCTION#"))));
+    const parentPrefix = isAuction ? "AUCTION#" : "MATCH#";
+
+    if (!rawParentId || !momentId || !headline || !message) {
       return NextResponse.json(
-        { success: false, error: "matchId, momentId, headline, and message are required" },
+        { success: false, error: "matchId or auctionId, momentId, headline, and message are required" },
         { status: 400 }
       );
     }
@@ -342,10 +349,10 @@ async function handleSaveRecognition(req: NextRequest, isExplicitEdit: boolean) 
     }
 
     const now = Date.now();
-    // canonicalMatchId preserves "MATCH-..." (used by MATCH_SXP# leaderboard & engagements),
-    // while cleanMatchId strips both "MATCH#" and "MATCH-" (used by MatchMoments entityId keys).
-    const canonicalMatchId = String(matchId).trim().replace(/^MATCH#/i, "");
-    const cleanMatchId = canonicalMatchId.replace(/^MATCH-/i, "");
+    // canonicalMatchId preserves "MATCH-..." or "AUC-..."
+    const canonicalMatchId = String(rawParentId).trim().replace(/^(MATCH|AUCTION)#/i, "");
+    const cleanMatchId = canonicalMatchId.replace(/^(MATCH|AUC)-/i, "");
+    const parentEntityId = `${parentPrefix}${cleanMatchId}`;
     const cleanMomentId = String(momentId).trim().replace(/^MOMENT#/, "");
     const cleanEngagementId = engagementId
       ? String(engagementId).trim().replace(/^ENGAGEMENT#/i, "").replace(/^LOOP#/i, "")
@@ -453,7 +460,7 @@ async function handleSaveRecognition(req: NextRequest, isExplicitEdit: boolean) 
             TableName: tbl,
             KeyConditionExpression: "entityId = :eId AND begins_with(sk, :skPfx)",
             ExpressionAttributeValues: {
-              ":eId": `MATCH#${cleanMatchId}`,
+              ":eId": parentEntityId,
               ":skPfx": cleanupPrefix,
             },
           })
@@ -467,7 +474,7 @@ async function handleSaveRecognition(req: NextRequest, isExplicitEdit: boolean) 
               new DeleteCommand({
                 TableName: tbl,
                 Key: {
-                  entityId: `MATCH#${cleanMatchId}`,
+                  entityId: parentEntityId,
                   sk: itemSk,
                 },
               })
@@ -490,7 +497,7 @@ async function handleSaveRecognition(req: NextRequest, isExplicitEdit: boolean) 
           TableName: "SportsData",
           KeyConditionExpression: "entityId = :eId AND begins_with(sk, :skPfx)",
           ExpressionAttributeValues: {
-            ":eId": `MATCH#${cleanMatchId}`,
+            ":eId": parentEntityId,
             ":skPfx": cleanupPrefix,
           },
         })
@@ -502,7 +509,7 @@ async function handleSaveRecognition(req: NextRequest, isExplicitEdit: boolean) 
               new DeleteCommand({
                 TableName: "SportsData",
                 Key: {
-                  entityId: `MATCH#${cleanMatchId}`,
+                  entityId: parentEntityId,
                   sk: item.sk,
                 },
               })
@@ -516,7 +523,7 @@ async function handleSaveRecognition(req: NextRequest, isExplicitEdit: boolean) 
     if (db) {
       try {
         const snap = await db.collection(getFirestoreCollection("visible_recognitions"))
-          .where("matchId", "in", [cleanMatchId, `MATCH#${cleanMatchId}`])
+          .where("matchId", "in", [cleanMatchId, `MATCH#${cleanMatchId}`, `AUCTION#${cleanMatchId}`])
           .where("momentId", "in", [cleanMomentId, `MOMENT#${cleanMomentId}`, `MM-${cleanMomentId}`])
           .get();
         for (const doc of snap.docs) {
@@ -539,7 +546,7 @@ async function handleSaveRecognition(req: NextRequest, isExplicitEdit: boolean) 
             new DeleteCommand({
               TableName: tbl,
               Key: {
-                entityId: `MATCH#${cleanMatchId}`,
+                entityId: parentEntityId,
                 sk: body.originalSk,
               },
             })
@@ -551,7 +558,7 @@ async function handleSaveRecognition(req: NextRequest, isExplicitEdit: boolean) 
           new DeleteCommand({
             TableName: "SportsData",
             Key: {
-              entityId: `MATCH#${cleanMatchId}`,
+              entityId: parentEntityId,
               sk: body.originalSk,
             },
           })
@@ -563,8 +570,8 @@ async function handleSaveRecognition(req: NextRequest, isExplicitEdit: boolean) 
     await dualWrite({
       tableName: "MatchMoments",
       dynamoItem: {
-        entityId: `MATCH#${cleanMatchId}`,
-        pk: `MATCH#${cleanMatchId}`,
+        entityId: parentEntityId,
+        pk: parentEntityId,
         sk: newSk,
         ...payload,
       },
@@ -578,8 +585,8 @@ async function handleSaveRecognition(req: NextRequest, isExplicitEdit: boolean) 
       await dualWrite({
         tableName: "SportsData",
         dynamoItem: {
-          entityId: `MATCH#${cleanMatchId}`,
-          pk: `MATCH#${cleanMatchId}`,
+          entityId: parentEntityId,
+          pk: parentEntityId,
           sk: newSk,
           ...payload,
         },

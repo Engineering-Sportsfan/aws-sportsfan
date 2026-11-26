@@ -1,4 +1,4 @@
-// app/api/auctions/[productId]/bid/route.ts — Migrated to AWS DynamoDB (StoreAndCommerce Table)
+// app/api/auctions/[id]/bid/route.ts — Migrated to AWS DynamoDB (StoreAndCommerce Table)
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/firebaseAdmin';
 import { randomUUID } from 'crypto';
@@ -12,11 +12,11 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(
   request: NextRequest,
-  props: { params: Promise<{ productId: string }> }
+  props: { params: Promise<{ id?: string; productId?: string }> }
 ) {
   try {
     const resolvedParams = await props.params;
-    const { productId } = resolvedParams;
+    const productId = resolvedParams.id || resolvedParams.productId || '';
     const body = await request.json().catch(() => ({}));
     const amountPaise = Number(body.amountPaise);
     const userId = body.userId || 'mock-user-123';

@@ -611,25 +611,27 @@ function getAllCandidateTables(): string[] {
   );
 }
 
-const stripMatchPrefix = (v: any): string => String(v ?? "").trim().replace(/^MATCH#/, "");
+const stripMatchPrefix = (v: any): string => String(v ?? "").trim().replace(/^(MATCH|AUCTION)#/i, "");
 
 const getMomentId = (item: any): string =>
   String(item.momentId || String(item.sk ?? "").replace(/^MOMENT#/, "") || "").trim();
 
-// Moment IDs are unique per match, so the dedupe key is <matchId>|<momentId>
+// Moment IDs are unique per match/auction, so the dedupe key is <parentId>|<momentId>
 const getMomentKey = (item: any): string | null => {
   const momId = getMomentId(item);
   if (!momId) return null;
-  const mId = stripMatchPrefix(item.matchId || item.entityId || item.pk);
+  const mId = stripMatchPrefix(item.auctionId || item.matchId || item.entityId || item.pk);
   return `${mId}|${momId}`;
 };
 
 // ─── Helper: look up an existing moment (DynamoDB candidates first, then Firestore) ───
-// Moment IDs are unique per match (or general): the storage key is MATCH#<matchId> + MOMENT#<momentId>.
-async function findExistingMoment(matchId: string, momentId: string): Promise<any | null> {
-  const isNoneMatch = !matchId || matchId.toLowerCase() === "none" || matchId.toLowerCase() === "global" || matchId === "";
-  const entityIdKey = isNoneMatch ? "MATCH#GLOBAL" : `MATCH#${matchId}`;
-  const docKey = isNoneMatch ? `GLOBAL_${momentId}` : `${matchId}_${momentId}`;
+// Moment IDs are unique per match/auction: the storage key is MATCH#<id> or AUCTION#<id> + MOMENT#<momentId>.
+async function findExistingMoment(parentId: string, momentId: string): Promise<any | null> {
+  const isNoneMatch = !parentId || parentId.toLowerCase() === "none" || parentId.toLowerCase() === "global" || parentId === "";
+  const isAuction = /^AUC[#-]/i.test(parentId) || parentId.startsWith("AUCTION#");
+  const cleanId = stripMatchPrefix(parentId);
+  const entityIdKey = isNoneMatch ? "MATCH#GLOBAL" : isAuction ? `AUCTION#${cleanId}` : `MATCH#${cleanId}`;
+  const docKey = isNoneMatch ? `GLOBAL_${momentId}` : `${cleanId}_${momentId}`;
 
   for (const table of getAllCandidateTables()) {
     try {
@@ -664,9 +666,13 @@ async function findExistingMoment(matchId: string, momentId: string): Promise<an
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const rawMatchId = searchParams.get("matchId");
+  const rawAuctionId = searchParams.get("auctionId");
   const matchesOnly = searchParams.get("matchesOnly") === "true";
-  const cleanMatchId = rawMatchId ? stripMatchPrefix(rawMatchId) : null;
+  const effectiveRawId = rawAuctionId || rawMatchId;
+  const isAuction = Boolean(rawAuctionId || (rawMatchId && (/^AUC[#-]/i.test(rawMatchId) || String(rawMatchId).startsWith("AUCTION#"))));
+  const cleanMatchId = effectiveRawId ? stripMatchPrefix(effectiveRawId) : null;
   const isNoneMatch = Boolean(cleanMatchId && (cleanMatchId.toLowerCase() === "none" || cleanMatchId.toLowerCase() === "global"));
+  const parentPrefix = isAuction ? "AUCTION#" : "MATCH#";
 
   try {
     const candidateTables = getAllCandidateTables();
@@ -692,7 +698,7 @@ export async function GET(req: NextRequest) {
               const key = getMomentKey(item);
               if (!key || seen.has(key)) continue;
               seen.add(key);
-              const mId = stripMatchPrefix(item.matchId || item.entityId || item.pk);
+              const mId = stripMatchPrefix(item.auctionId || item.matchId || item.entityId || item.pk);
               if (mId) matchMap.set(mId, (matchMap.get(mId) || 0) + 1);
             }
             lastKey = scanRes.LastEvaluatedKey;
@@ -755,14 +761,14 @@ export async function GET(req: NextRequest) {
             } catch {}
           }
         } else if (cleanMatchId) {
-          // A. entityId with MATCH# prefix (primary schema)
+          // A. entityId with parent prefix (primary schema)
           try {
             const res = await docClient.send(
               new QueryCommand({
                 TableName: tbl,
                 KeyConditionExpression: "entityId = :eId AND begins_with(sk, :skPrefix)",
                 ExpressionAttributeValues: {
-                  ":eId": `MATCH#${cleanMatchId}`,
+                  ":eId": `${parentPrefix}${cleanMatchId}`,
                   ":skPrefix": "MOMENT#",
                 },
                 ConsistentRead: true,
@@ -771,7 +777,7 @@ export async function GET(req: NextRequest) {
             (res.Items || []).forEach(addMoment);
           } catch {}
 
-          // B. entityId without MATCH# prefix
+          // B. entityId without prefix
           try {
             const res = await docClient.send(
               new QueryCommand({
@@ -793,7 +799,7 @@ export async function GET(req: NextRequest) {
                 TableName: tbl,
                 KeyConditionExpression: "pk = :pk AND begins_with(sk, :skPrefix)",
                 ExpressionAttributeValues: {
-                  ":pk": `MATCH#${cleanMatchId}`,
+                  ":pk": `${parentPrefix}${cleanMatchId}`,
                   ":skPrefix": "MOMENT#",
                 },
               })
@@ -880,6 +886,7 @@ export async function POST(req: NextRequest) {
     const {
       momentId,
       matchId,
+      auctionId,
       innings,
       phase,
       overs,
@@ -905,14 +912,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const isNoneMatch = !matchId || String(matchId).trim().toLowerCase() === "none" || String(matchId).trim() === "";
-    const cleanMatchId = isNoneMatch ? "none" : stripMatchPrefix(matchId);
+    const effectiveParentId = auctionId || matchId;
+    const isAuction = Boolean(auctionId || (matchId && (/^AUC[#-]/i.test(matchId) || String(matchId).startsWith("AUCTION#"))));
+    const isNoneMatch = !effectiveParentId || String(effectiveParentId).trim().toLowerCase() === "none" || String(effectiveParentId).trim() === "";
+    const cleanMatchId = isNoneMatch ? "none" : stripMatchPrefix(effectiveParentId);
     const cleanMomentId =
       momentId && String(momentId).trim()
         ? String(momentId).trim()
-        : `MM-${isNoneMatch ? "GEN" : "MOM"}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+        : `MM-${isAuction ? "AUC" : (isNoneMatch ? "GEN" : "MOM")}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
 
-    // Moment IDs must be unique within a match or general moments.
+    // Moment IDs must be unique within a match/auction or general moments.
     // Creating with an ID that already exists is rejected; editing updates the existing one.
     const isUpdate = Boolean(isEdit);
     const hasClientId = Boolean(momentId && String(momentId).trim());
@@ -922,7 +931,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           success: false,
-          error: `Moment ID ${cleanMomentId} already exists for ${isNoneMatch ? "General Moments" : `match ${cleanMatchId}`}. Use Edit to update it, or refresh to get the next free ID.`,
+          error: `Moment ID ${cleanMomentId} already exists for ${isNoneMatch ? "General Moments" : `${isAuction ? "auction" : "match"} ${cleanMatchId}`}. Use Edit to update it, or refresh to get the next free ID.`,
         },
         { status: 409 }
       );
@@ -930,7 +939,7 @@ export async function POST(req: NextRequest) {
 
     const now = Date.now();
     let resolvedSeriesId = String(body?.seriesId || existing?.seriesId || "").trim();
-    if (!resolvedSeriesId && !isNoneMatch) {
+    if (!resolvedSeriesId && !isNoneMatch && !isAuction) {
       for (const tbl of getAllCandidateTables()) {
         try {
           const matchRes = await docClient.send(
@@ -966,6 +975,7 @@ export async function POST(req: NextRequest) {
     const payload = {
       momentId: cleanMomentId,
       matchId: cleanMatchId,
+      ...(isAuction ? { auctionId: cleanMatchId, eventType: "auction" } : {}),
       ...(resolvedSeriesId ? { seriesId: resolvedSeriesId } : {}),
       innings: resolvedInnings,
       phase: cleanPhase,
@@ -988,7 +998,8 @@ export async function POST(req: NextRequest) {
       updatedAt: now,
     };
 
-    const entityIdVal = isNoneMatch ? "MATCH#GLOBAL" : `MATCH#${cleanMatchId}`;
+    const parentPrefix = isAuction ? "AUCTION#" : "MATCH#";
+    const entityIdVal = isNoneMatch ? "MATCH#GLOBAL" : `${parentPrefix}${cleanMatchId}`;
     const docIdVal = isNoneMatch ? `GLOBAL_${cleanMomentId}` : `${cleanMatchId}_${cleanMomentId}`;
 
     // Primary write to DynamoDB MatchMoments table + Firestore match_moments

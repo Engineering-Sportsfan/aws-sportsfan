@@ -47,6 +47,7 @@ interface RecognitionItem {
 
 function CoreEngineDashboardContent() {
   const [matches, setMatches] = useState<MatchOption[]>([]);
+  const [auctions, setAuctions] = useState<any[]>([]);
   const [moments, setMoments] = useState<MatchMomentItem[]>([]);
   const [engagements, setEngagements] = useState<EngagementItem[]>([]);
   const [recognitions, setRecognitions] = useState<RecognitionItem[]>([]);
@@ -55,8 +56,9 @@ function CoreEngineDashboardContent() {
   const fetchAllData = async () => {
     setLoading(true);
     try {
-      const [matchesRes, momentsRes, engRes, recRes] = await Promise.allSettled([
+      const [matchesRes, auctionsRes, momentsRes, engRes, recRes] = await Promise.allSettled([
         fetch(`/api/matches?coreOnly=true&limit=1000&_t=${Date.now()}`).then((r) => r.json()),
+        fetch(`/api/auctions?limit=1000&_t=${Date.now()}`).then((r) => r.json()),
         fetch(`/api/match-moments?_t=${Date.now()}`).then((r) => r.json()),
         fetch(`/api/engagements?excludeFlipArena=true&source=match_moment&limit=1000&_t=${Date.now()}`).then((r) => r.json()),
         fetch(`/api/visible-recognition?_t=${Date.now()}`).then((r) => r.json()),
@@ -64,6 +66,9 @@ function CoreEngineDashboardContent() {
 
       if (matchesRes.status === "fulfilled" && matchesRes.value?.success && Array.isArray(matchesRes.value.data)) {
         setMatches(matchesRes.value.data);
+      }
+      if (auctionsRes.status === "fulfilled" && auctionsRes.value?.success && Array.isArray(auctionsRes.value.data)) {
+        setAuctions(auctionsRes.value.data);
       }
       if (momentsRes.status === "fulfilled" && momentsRes.value?.success && Array.isArray(momentsRes.value.data)) {
         setMoments(momentsRes.value.data);
@@ -86,6 +91,7 @@ function CoreEngineDashboardContent() {
   }, []);
 
   const liveMatchesCount = matches.filter((m) => (m.status || "").toLowerCase() === "live").length;
+  const liveAuctionsCount = auctions.filter((a) => (a.status || "").toLowerCase() === "live").length;
   const activeEngagementsCount = engagements.filter((e) => e.status !== "settled").length;
 
   return (
@@ -271,6 +277,35 @@ function CoreEngineDashboardContent() {
                 <button className="px-3.5 py-1.5 rounded-xl bg-pink-600 hover:bg-pink-500 text-white font-extrabold text-xs transition-colors flex items-center gap-1 shadow-md">
                   <Plus size={13} />
                   <span>Add Match</span>
+                </button>
+              </Link>
+            </div>
+          </div>
+
+          {/* Module 1B: Event Setup */}
+          <div className="p-5 rounded-2xl bg-[#111625] border border-orange-500/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="text-xl">🔨</span>
+                <h3 className="text-sm font-black text-white uppercase tracking-wider">
+                  Event Setup Module
+                </h3>
+              </div>
+              <p className="text-xs text-gray-400 max-w-md">
+                Register player anevente auctions (IPL, WPL, PKL), venue, total purse, bidding sets, and live state.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Link href="/admin/core-engine/auctions/list">
+                <button className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-white font-bold text-xs transition-colors flex items-center gap-1 border border-white/10">
+                  <List size={13} />
+                  <span>Auction List ({auctions.length})</span>
+                </button>
+              </Link>
+              <Link href="/admin/core-engine/matches/add?eventType=non-match">
+                <button className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-extrabold text-xs transition-colors flex items-center gap-1 shadow-md">
+                  <Plus size={13} />
+                  <span>Add Auction</span>
                 </button>
               </Link>
             </div>

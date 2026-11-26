@@ -231,14 +231,18 @@ const blankOptionsFor = (type: EngType | ""): OptionItem[] => {
 function AddEngagementContent() {
   const searchParams = useSearchParams();
   const urlMatchId = searchParams.get("matchId") || "";
+  const urlAuctionId = searchParams.get("auctionId") || "";
   const urlMomentId = searchParams.get("momentId") || "";
   const editId = searchParams.get("editId");
 
   // Selection states
   const [matches, setMatches] = useState<MatchOption[]>([]);
-  const [selectedMatchId, setSelectedMatchId] = useState<string>(urlMatchId);
+  const [auctions, setAuctions] = useState<{ auctionId: string; title: string; league?: string }[]>([]);
+  const [selectedMatchId, setSelectedMatchId] = useState<string>(urlAuctionId || urlMatchId);
   const [moments, setMoments] = useState<MatchMomentItem[]>([]);
   const [selectedMomentId, setSelectedMomentId] = useState<string>(urlMomentId);
+
+  const isAuction = selectedMatchId.startsWith("AUC-") || selectedMatchId.startsWith("AUCTION#") || Boolean(auctions.find(a => a.auctionId === selectedMatchId));
 
   // Form Fields
   const [engType, setEngType] = useState<EngType>("poll");
@@ -322,15 +326,28 @@ function AddEngagementContent() {
         console.warn("Failed to fetch matches", err);
       }
     };
+    const fetchAuctions = async () => {
+      try {
+        const res = await fetch(`/api/auctions?limit=1000&_t=${Date.now()}`);
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data)) {
+          setAuctions(json.data);
+        }
+      } catch (err) {
+        console.warn("Failed to fetch auctions", err);
+      }
+    };
     fetchMatches();
+    fetchAuctions();
   }, [selectedMatchId]);
 
-  // Fetch moments for active match
+  // Fetch moments for active match or auction
   useEffect(() => {
     if (!selectedMatchId) return;
     const fetchMoments = async () => {
       try {
-        const res = await fetch(`/api/match-moments?matchId=${encodeURIComponent(selectedMatchId)}&_t=${Date.now()}`);
+        const q = isAuction ? `auctionId=${encodeURIComponent(selectedMatchId)}` : `matchId=${encodeURIComponent(selectedMatchId)}`;
+        const res = await fetch(`/api/match-moments?${q}&_t=${Date.now()}`);
         const json = await res.json();
         if (json.success && Array.isArray(json.data)) {
           setMoments(sortMatchMoments(json.data));
@@ -342,7 +359,7 @@ function AddEngagementContent() {
       }
     };
     fetchMoments();
-  }, [selectedMatchId, selectedMomentId]);
+  }, [selectedMatchId, selectedMomentId, isAuction]);
 
   // Active match and moment objects
   const activeMatch = useMemo(() => {
@@ -742,12 +759,13 @@ function AddEngagementContent() {
           .replace(/\s+/g, "-")}-${Date.now().toString(36)}`,
       momentId: selectedMomentId,
       matchId: isNone ? "none" : selectedMatchId,
+      ...(isAuction ? { auctionId: selectedMatchId, isAuctionMoment: true } : {}),
       innings: activeMoment?.innings ?? (isNone ? 0 : 1),
       overNumber: activeMoment?.overs || "",
       scoreState: activeMoment?.score || "",
       anchorTrigger: activeMoment?.matchMoment || activeMoment?.event || "",
       sportsMoment: activeMoment?.matchMoment || activeMoment?.event || "",
-      source: "match_moment",
+      source: isAuction ? "auction_moment" : "match_moment",
     };
 
     try {
@@ -787,7 +805,8 @@ function AddEngagementContent() {
       {/* Stepper Header */}
       <CoreEngineStepper
         currentStepKey="engagement"
-        matchId={selectedMatchId}
+        auctionId={isAuction ? selectedMatchId : undefined}
+        matchId={!isAuction ? selectedMatchId : undefined}
         momentId={selectedMomentId}
         compact
       />
@@ -844,7 +863,9 @@ function AddEngagementContent() {
                 <span>View in Engagement List</span>
               </Link>
               <Link
-                href={`/admin/core-engine/visible-recognition/add?matchId=${selectedMatchId}&momentId=${selectedMomentId}`}
+                href={`/admin/core-engine/visible-recognition/add?${
+                  isAuction ? `auctionId=${encodeURIComponent(selectedMatchId)}` : `matchId=${encodeURIComponent(selectedMatchId)}`
+                }&momentId=${encodeURIComponent(selectedMomentId)}`}
                 className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xs flex items-center gap-1 transition-all"
               >
                 <span>Proceed to Recognise Fans</span>
@@ -861,14 +882,14 @@ function AddEngagementContent() {
         <div className="p-6 rounded-2xl bg-[#111625] border border-white/10 space-y-4">
           <div className="border-b border-white/5 pb-3">
             <h3 className="text-xs font-black uppercase tracking-wider text-cyan-400 flex items-center gap-2">
-              <span>🏏</span> Anchor Binding (Match & Moment)
+              <span>{isAuction ? "🔨" : "🏏"}</span> Anchor Binding ({isAuction ? "Auction" : "Match"} &amp; Moment)
             </h3>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-                Select Match *
+                Select Event (Match or Auction) *
               </label>
               <select
                 value={selectedMatchId}
@@ -889,19 +910,34 @@ function AddEngagementContent() {
                 }}
                 className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 font-medium"
               >
-                <option value="">-- Select Match --</option>
-                <option value="none">None (No Match / General Engagement)</option>
-                {matches.map((m) => (
-                  <option key={m.match_id} value={m.match_id}>
-                    {m.team1} vs {m.team2} ({m.format || "Match"})
-                  </option>
-                ))}
+                <option value="">-- Select Event Anchor --</option>
+                <optgroup label="🏏 Cricket Matches">
+                  <option value="none">None (No Match / General Engagement)</option>
+                  {matches.map((m) => (
+                    <option key={m.match_id} value={m.match_id}>
+                      {m.team1} vs {m.team2} ({m.format || "Match"})
+                    </option>
+                  ))}
+                </optgroup>
+                {auctions.length > 0 && (
+                  <optgroup label="🔨 Auction Events">
+                    {auctions.map((a) => (
+                      <option key={a.auctionId} value={a.auctionId}>
+                        {a.title} ({a.league || "Auction"})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
-              {selectedMatchId === "none" && (
+              {isAuction ? (
+                <p className="mt-1 text-[11px] text-amber-300 flex items-center gap-1 font-medium">
+                  <span>🔨</span> Auction Event (anchored to auction {selectedMatchId})
+                </p>
+              ) : selectedMatchId === "none" ? (
                 <p className="mt-1 text-[11px] text-amber-300 flex items-center gap-1 font-medium">
                   <span>⭐</span> General Engagement (standalone, not linked to a specific match fixture)
                 </p>
-              )}
+              ) : null}
             </div>
 
             <div>

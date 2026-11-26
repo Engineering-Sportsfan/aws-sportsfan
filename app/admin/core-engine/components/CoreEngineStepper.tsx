@@ -67,6 +67,7 @@ interface CoreEngineStepperProps {
   completedSteps?: ("match" | "moment" | "engagement" | "recognition" | "overview")[];
   onSelectStep?: (key: "match" | "moment" | "engagement" | "recognition" | "overview") => void;
   matchId?: string;
+  auctionId?: string;
   momentId?: string;
   compact?: boolean;
 }
@@ -76,6 +77,7 @@ export default function CoreEngineStepper({
   completedSteps = [],
   onSelectStep,
   matchId,
+  auctionId,
   momentId,
   compact = false,
 }: CoreEngineStepperProps) {
@@ -93,7 +95,12 @@ export default function CoreEngineStepper({
 
   const getStepHref = (step: StepperStep) => {
     const params = new URLSearchParams();
-    if (matchId) params.set("matchId", matchId);
+    if (auctionId) {
+      params.set("auctionId", auctionId);
+      if (step.key === "match") params.set("eventType", "non-match");
+    } else if (matchId) {
+      params.set("matchId", matchId);
+    }
     if (momentId && step.key !== "match") params.set("momentId", momentId);
     const qs = params.toString() ? `?${params.toString()}` : "";
     return `${step.addHref}${qs}`;
@@ -158,7 +165,7 @@ export default function CoreEngineStepper({
                       : "text-slate-400 group-hover:text-slate-200"
                   }`}
                 >
-                  {step.label}
+                  {step.key === "match" && auctionId ? "Non-Match Setup" : step.label}
                 </span>
 
                 {!compact && (
@@ -167,7 +174,7 @@ export default function CoreEngineStepper({
                       isActive ? "text-pink-300 font-medium" : "text-slate-400"
                     }`}
                   >
-                    {step.shortDesc}
+                    {step.key === "match" && auctionId ? "Add or select auction" : step.shortDesc}
                   </span>
                 )}
               </div>
@@ -192,20 +199,25 @@ export default function CoreEngineStepper({
       </div>
 
       {/* Contextual match / moment badges if selected */}
-      {(matchId || momentId) && (
+      {(matchId || auctionId || momentId) && (
         <div className="mt-4 pt-3 border-t border-white/5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 px-2">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
               Active Context:
             </span>
-            {matchId && (
+            {auctionId && (
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold text-[11px]">
+                🔨 Auction Active: {auctionId}
+              </span>
+            )}
+            {matchId && !auctionId && (
               <span className="px-2.5 py-0.5 rounded-full bg-pink-500/15 border border-pink-500/30 text-pink-300 font-bold text-[11px]">
-                🏏 Match Active
+                🏏 Match Active: {matchId}
               </span>
             )}
             {momentId && (
               <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold text-[11px]">
-                ⚡ Moment Active
+                ⚡ Moment Active: {momentId}
               </span>
             )}
           </div>

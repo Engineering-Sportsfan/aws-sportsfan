@@ -63,6 +63,12 @@ const PHASE_OPTIONS = [
   "General",
 ];
 
+const AUCTION_PHASE_OPTIONS = [
+  "Pre Auction",
+  "Auction Day",
+  "Post Auction",
+];
+
 const OVERS_PATTERN = /^\d{1,3}(\.[0-6])?(\s*overs?)?$/i;
 
 const isValidInPlayOverOrCheckpoint = (value: string): boolean => {
@@ -104,26 +110,30 @@ const getNextMomentId = (teamCode: string, existing: MatchMomentItem[]): string 
 function AddMomentContent() {
   const searchParams = useSearchParams();
   const urlMatchId = searchParams.get("matchId") || "";
+  const urlAuctionId = searchParams.get("auctionId") || "";
   const editId = searchParams.get("editId");
 
-  // Matches list
+  // Matches and Auctions list
   const [matches, setMatches] = useState<MatchOption[]>([]);
-  const [selectedMatchId, setSelectedMatchId] = useState<string>(urlMatchId);
+  const [auctions, setAuctions] = useState<{ auctionId: string; title: string; league?: string; status?: string }[]>([]);
+  const [selectedMatchId, setSelectedMatchId] = useState<string>(urlAuctionId || urlMatchId);
 
   // Existing moments for background ID calculation
   const [existingMoments, setExistingMoments] = useState<MatchMomentItem[]>([]);
 
+  const isAuction = selectedMatchId.startsWith("AUC-") || selectedMatchId.startsWith("AUCTION#") || Boolean(auctions.find(a => a.auctionId === selectedMatchId));
+
   // Form Fields - starts empty for admin to enter
   const [momentId, setMomentId] = useState<string>("");
-  const [phase, setPhase] = useState<string>("");
+  const [phase, setPhase] = useState<string>(() => (urlAuctionId ? "Pre Auction" : ""));
   const [timeoutInnings, setTimeoutInnings] = useState<1 | 2>(1);
-  const innings = phase === "Strategic Timeout" ? timeoutInnings : inferMomentInnings(phase);
-  const isPreMatch = phase === "Pre Match";
+  const innings = isAuction ? 0 : phase === "Strategic Timeout" ? timeoutInnings : inferMomentInnings(phase);
+  const isPreMatch = !isAuction && (phase === "Pre Match" || phase.includes("Preview"));
   const isInningsBreak = phase === "Innings Break";
-  const isPostMatch = phase === "Post Match";
+  const isPostMatch = phase === "Post Match" || phase.includes("Wrap");
   const isNoneMatch = selectedMatchId === "none";
   const isGeneral = phase === "General" || isNoneMatch;
-  const requiresOverOrCheckpoint = !isPreMatch && !isInningsBreak && !isPostMatch && !isGeneral;
+  const requiresOverOrCheckpoint = !isAuction && !isPreMatch && !isInningsBreak && !isPostMatch && !isGeneral;
   const [overs, setOvers] = useState<string>("");
   const [score, setScore] = useState<string>("");
   const [timingLabel, setTimingLabel] = useState<string>("");
@@ -139,7 +149,7 @@ function AddMomentContent() {
     momentId?: string;
   } | null>(null);
 
-  // Fetch matches
+  // Fetch matches and auctions
   useEffect(() => {
     const fetchMatches = async () => {
       try {
@@ -162,14 +172,27 @@ function AddMomentContent() {
         console.warn("Failed to fetch matches", err);
       }
     };
+    const fetchAuctions = async () => {
+      try {
+        const res = await fetch(`/api/auctions?limit=1000&_t=${Date.now()}`);
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data)) {
+          setAuctions(json.data);
+        }
+      } catch (err) {
+        console.warn("Failed to fetch auctions", err);
+      }
+    };
     fetchMatches();
+    fetchAuctions();
   }, []);
 
-  // Fetch existing moments for selected match
+  // Fetch existing moments for selected match or auction
   const fetchExistingMoments = useCallback(async () => {
     if (!selectedMatchId) return;
     try {
-      const res = await fetch(`/api/match-moments?matchId=${encodeURIComponent(selectedMatchId)}&_t=${Date.now()}`);
+      const q = isAuction ? `auctionId=${encodeURIComponent(selectedMatchId)}` : `matchId=${encodeURIComponent(selectedMatchId)}`;
+      const res = await fetch(`/api/match-moments?${q}&_t=${Date.now()}`);
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
         setExistingMoments(json.data);
@@ -177,7 +200,7 @@ function AddMomentContent() {
     } catch (err) {
       console.warn("Failed to fetch moments", err);
     }
-  }, [selectedMatchId]);
+  }, [selectedMatchId, isAuction]);
 
   useEffect(() => {
     fetchExistingMoments();
@@ -296,7 +319,9 @@ function AddMomentContent() {
     const isNone = selectedMatchId === "none";
     const t1 = activeMatch?.team1_short || activeMatch?.team1?.slice(0, 3) || "MOM";
     const t2 = activeMatch?.team2_short || activeMatch?.team2?.slice(0, 3) || "MOM";
-    const teamCode = isNone
+    const teamCode = isAuction
+      ? "AUC"
+      : isNone
       ? "GEN"
       : (
           innings === 0 ? "PRE" : innings === 3 ? "POST" : innings === 1 ? t1 : t2
@@ -307,8 +332,9 @@ function AddMomentContent() {
     const payload = {
       momentId: finalMomentId,
       matchId: isNone ? "none" : selectedMatchId,
-      innings: isNone ? 0 : innings,
-      phase: phase || (isNone ? "General" : innings === 2 ? "2nd Innings" : "1st Innings"),
+      ...(isAuction ? { auctionId: selectedMatchId, eventType: "auction" } : {}),
+      innings: isNone || isAuction ? 0 : innings,
+      phase: phase || (isAuction ? "Auction Round" : isNone ? "General" : innings === 2 ? "2nd Innings" : "1st Innings"),
       overs: overs.trim(),
       score: score.trim(),
       ...(cleanTiming ? { timingLabel: cleanTiming } : {}),
@@ -357,7 +383,13 @@ function AddMomentContent() {
   return (
     <div className="max-w-[1240px] mx-auto p-4 sm:p-6 text-white space-y-6">
       {/* Stepper Header */}
-      <CoreEngineStepper currentStepKey="moment" compact />
+      <CoreEngineStepper
+        currentStepKey="moment"
+        auctionId={isAuction ? selectedMatchId : undefined}
+        matchId={!isAuction ? selectedMatchId : undefined}
+        momentId={momentId}
+        compact
+      />
 
       {/* Top Action Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-5">
@@ -404,7 +436,9 @@ function AddMomentContent() {
           {submitResult.success && submitResult.momentId && (
             <div className="flex items-center gap-2">
               <Link
-                href={`/admin/core-engine/engagement-setup/add?matchId=${selectedMatchId}&momentId=${submitResult.momentId}`}
+                href={`/admin/core-engine/engagement-setup/add?${
+                  isAuction ? `auctionId=${encodeURIComponent(selectedMatchId)}` : `matchId=${encodeURIComponent(selectedMatchId)}`
+                }&momentId=${encodeURIComponent(submitResult.momentId)}`}
                 className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xs flex items-center gap-1 transition-all"
               >
                 <span>Proceed to Add Engagement</span>
@@ -437,52 +471,74 @@ function AddMomentContent() {
         </div>
       </div>
 
-      {/* Match Lifecycle & Pre-Match Timeline Presets (Creatable Anytime) */}
+      {/* Match / Auction Lifecycle Stage Presets */}
       <div className="p-4 rounded-2xl bg-[#111625] border border-cyan-500/20 space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <span className="text-xs font-bold text-cyan-400 uppercase tracking-wider flex items-center gap-1.5">
-            <Clock size={14} /> Pre-Match, Checkpoint &amp; Post-Match Stage Presets
+            <Clock size={14} /> {isAuction ? "Auction Lifecycle Stage Presets" : "Pre-Match, Checkpoint & Post-Match Stage Presets"}
           </span>
           <span className="text-[11px] text-gray-400">
             Creatable anytime — sorted automatically top-to-bottom in selectors
           </span>
         </div>
-        <div className="space-y-2">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300/80 mr-1">
-              Pre Match:
+        {isAuction ? (
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300/80 mr-1">
+              Auction Stage Presets:
             </span>
-            {PRE_MATCH_TIMING_PRESETS.map((preset) => (
+            {AUCTION_PHASE_OPTIONS.map((p) => (
               <button
-                key={preset.id}
+                key={p}
                 type="button"
-                onClick={() => handleApplyTimelinePreset(preset)}
-                className="px-2.5 py-1 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-cyan-200 text-[11px] font-bold transition-all"
+                onClick={() => setPhase(p)}
+                className={`px-3 py-1 rounded-lg border text-[11px] font-bold transition-all ${
+                  phase === p
+                    ? "bg-amber-500 text-black border-amber-500 shadow-sm"
+                    : "bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30 text-amber-200"
+                }`}
               >
-                {preset.label} · {preset.timingLabel}
+                {p}
               </button>
             ))}
           </div>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300/80 mr-1">
-              In-Play / Break / Post:
-            </span>
-            {[
-              ...IN_PLAY_CHECKPOINT_PRESETS,
-              ...INNINGS_BREAK_PRESETS,
-              ...POST_MATCH_TIMING_PRESETS,
-            ].map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => handleApplyTimelinePreset(preset)}
-                className="px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-200 text-[11px] font-bold transition-all"
-              >
-                {preset.label} ({preset.phase})
-              </button>
-            ))}
+        ) : (
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300/80 mr-1">
+                Pre Match:
+              </span>
+              {PRE_MATCH_TIMING_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handleApplyTimelinePreset(preset)}
+                  className="px-2.5 py-1 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-cyan-200 text-[11px] font-bold transition-all"
+                >
+                  {preset.label} · {preset.timingLabel}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300/80 mr-1">
+                In-Play / Break / Post:
+              </span>
+              {[
+                ...IN_PLAY_CHECKPOINT_PRESETS,
+                ...INNINGS_BREAK_PRESETS,
+                ...POST_MATCH_TIMING_PRESETS,
+              ].map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handleApplyTimelinePreset(preset)}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-200 text-[11px] font-bold transition-all"
+                >
+                  {preset.label} ({preset.phase})
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Main Form */}
@@ -497,39 +553,70 @@ function AddMomentContent() {
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
             <div>
               <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-                Select Match *
+                Select Event (Match or Auction) *
               </label>
               <select
                 value={selectedMatchId}
-                onChange={(e) => setSelectedMatchId(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedMatchId(val);
+                  const nextIsAuction =
+                    val.startsWith("AUC-") ||
+                    val.startsWith("AUCTION#") ||
+                    Boolean(auctions.find((a) => a.auctionId === val));
+                  if (nextIsAuction) {
+                    if (!AUCTION_PHASE_OPTIONS.includes(phase)) {
+                      setPhase("Pre Auction");
+                    }
+                  } else {
+                    if (AUCTION_PHASE_OPTIONS.includes(phase)) {
+                      setPhase("Pre Match");
+                    }
+                  }
+                }}
                 className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
               >
-                <option value="">-- Select Match --</option>
-                <option value="none">None (No Match / General Moment)</option>
-                {matches.map((m) => (
-                  <option key={m.match_id} value={m.match_id}>
-                    {m.team1} vs {m.team2} ({m.format || "T20"})
-                  </option>
-                ))}
+                <option value="">-- Select Event Anchor --</option>
+                <optgroup label="🏏 Cricket Matches">
+                  <option value="none">None (No Match / General Moment)</option>
+                  {matches.map((m) => (
+                    <option key={m.match_id} value={m.match_id}>
+                      {m.team1} vs {m.team2} ({m.format || "T20"})
+                    </option>
+                  ))}
+                </optgroup>
+                {auctions.length > 0 && (
+                  <optgroup label="🔨 Auction Events">
+                    {auctions.map((a) => (
+                      <option key={a.auctionId} value={a.auctionId}>
+                        {a.title} ({a.league || "Auction"})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
-              {selectedMatchId === "none" && (
+              {isAuction ? (
+                <p className="mt-1 text-[11px] text-amber-300 flex items-center gap-1 font-medium">
+                  <span>🔨</span> Auction Moment (anchored to auction {selectedMatchId})
+                </p>
+              ) : selectedMatchId === "none" ? (
                 <p className="mt-1 text-[11px] text-amber-300 flex items-center gap-1 font-medium">
                   <span>⭐</span> General Moment (standalone, not linked to a specific match fixture)
                 </p>
-              )}
+              ) : null}
             </div>
 
             <div>
               <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-                Match Phase
+                {isAuction ? "Auction Phase *" : "Match Phase"}
               </label>
               <select
                 value={phase}
                 onChange={(e) => setPhase(e.target.value)}
                 className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-bold"
               >
-                <option value="">-- Select Match Phase --</option>
-                {PHASE_OPTIONS.map((p) => (
+                <option value="">{isAuction ? "-- Select Auction Phase --" : "-- Select Match Phase --"}</option>
+                {(isAuction ? AUCTION_PHASE_OPTIONS : PHASE_OPTIONS).map((p) => (
                   <option key={p} value={p}>
                     {p}
                   </option>

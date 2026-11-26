@@ -9,6 +9,43 @@ export function normalizeMatchKey(raw?: unknown): string {
   return cleanMatchId(raw).replace(/^MATCH-/i, "").toLowerCase();
 }
 
+export function cleanAuctionId(raw?: unknown): string {
+  const s = String(raw || "")
+    .replace(/^AUCTION#/i, "")
+    .trim();
+  if (!s || s === "undefined" || s === "null" || s === "[object Object]") {
+    return "";
+  }
+  return s;
+}
+
+export function normalizeAuctionKey(raw?: unknown): string {
+  return cleanAuctionId(raw).replace(/^AUC-/i, "").toLowerCase();
+}
+
+export interface CoreAuctionHint {
+  auctionId: string;
+  title?: string;
+  league?: string;
+  season?: string;
+  sport?: string;
+  status?: string;
+  startDate?: string;
+  updatedAt?: number;
+}
+
+export function isCoreAuctionMomentEngagement(e: any): boolean {
+  if (!e || typeof e !== "object") return false;
+  const src = String(e.source || "").toLowerCase();
+  const cat = String(e.category || "").toLowerCase();
+  return (
+    src === "auction_moment" ||
+    cat === "auction_moment" ||
+    Boolean(e.isAuctionMoment) ||
+    Boolean(e.auctionId)
+  );
+}
+
 export interface CoreMatchHint {
   matchId: string;
   title?: string;
@@ -255,4 +292,60 @@ export async function getCoreEngineReferencedMatchIds(
   }
 
   return { matchMetaById, referencedHintsById, coreMatchIds };
+}
+
+/**
+ * Discover all Auction IDs belonging to the active environment's Core Engine scope:
+ * - AUCTION#META records inside TABLES.MatchMoments
+ * - Any auctionId referenced by MOMENT#, LOOP#, RECOGNITION# in TABLES.MatchMoments
+ * - Any auctionId referenced by Core Engine auction-moment ENGAGEMENT#META rows in TABLES.SocialAndContent
+ */
+export async function getCoreEngineReferencedAuctionIds(
+  client: typeof docClient = docClient
+): Promise<{
+  auctionMetaById: Map<string, any>;
+  coreAuctionIds: Set<string>;
+}> {
+  const auctionMetaById = new Map<string, any>();
+  const coreAuctionIds = new Set<string>();
+
+  const [mmItems, socialItems] = await Promise.all([
+    scanAllItems(client, TABLES.MatchMoments, {
+      FilterExpression:
+        "sk = :meta OR (begins_with(entityId, :aucPfx) AND (begins_with(sk, :mom) OR begins_with(sk, :lp) OR begins_with(sk, :rec)))",
+      ExpressionAttributeValues: {
+        ":meta": "AUCTION#META",
+        ":aucPfx": "AUCTION#",
+        ":mom": "MOMENT#",
+        ":lp": "LOOP#",
+        ":rec": "RECOGNITION#",
+      },
+    }),
+    scanAllItems(client, TABLES.SocialAndContent, {
+      FilterExpression: "sk = :engMeta",
+      ExpressionAttributeValues: { ":engMeta": "ENGAGEMENT#META" },
+    }),
+  ]);
+
+  for (const it of mmItems) {
+    const aid = cleanAuctionId(it.auctionId || it.auction_id || it.entityId);
+    if (!aid) continue;
+    coreAuctionIds.add(aid);
+    if (String(it.sk || "") === "AUCTION#META") {
+      auctionMetaById.set(aid, {
+        ...it,
+        id: aid,
+        auctionId: aid,
+        isCoreEngineAuction: true,
+      });
+    }
+  }
+
+  for (const it of socialItems) {
+    if (!isCoreAuctionMomentEngagement(it)) continue;
+    const aid = cleanAuctionId(it.auctionId || it.auction_id);
+    if (aid) coreAuctionIds.add(aid);
+  }
+
+  return { auctionMetaById, coreAuctionIds };
 }

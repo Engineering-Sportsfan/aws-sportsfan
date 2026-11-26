@@ -57,10 +57,12 @@ interface VisualRecognitionItem {
 function RecognitionListContent() {
   const searchParams = useSearchParams();
   const urlMatchId = searchParams.get("matchId") || "";
+  const urlAuctionId = searchParams.get("auctionId") || "";
   const urlMomentId = searchParams.get("momentId") || "";
 
   const [matches, setMatches] = useState<MatchOption[]>([]);
-  const [selectedMatchId, setSelectedMatchId] = useState<string>(urlMatchId);
+  const [auctions, setAuctions] = useState<{ auctionId: string; title: string; league?: string }[]>([]);
+  const [selectedMatchId, setSelectedMatchId] = useState<string>(urlAuctionId || urlMatchId);
   const [moments, setMoments] = useState<MatchMomentItem[]>([]);
   const [selectedMomentId, setSelectedMomentId] = useState<string>(urlMomentId);
 
@@ -69,7 +71,9 @@ function RecognitionListContent() {
   const [searchQuery, setSearchQuery] = useState("");
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  // Load matches
+  const isAuction = selectedMatchId.startsWith("AUC-") || selectedMatchId.startsWith("AUCTION#") || Boolean(auctions.find(a => a.auctionId === selectedMatchId));
+
+  // Load matches and auctions
   useEffect(() => {
     const fetchMatches = async () => {
       try {
@@ -87,7 +91,19 @@ function RecognitionListContent() {
         console.warn("Failed to load matches", err);
       }
     };
+    const fetchAuctions = async () => {
+      try {
+        const res = await fetch(`/api/auctions?limit=1000&_t=${Date.now()}`);
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data)) {
+          setAuctions(json.data);
+        }
+      } catch (err) {
+        console.warn("Failed to load auctions", err);
+      }
+    };
     fetchMatches();
+    fetchAuctions();
   }, [selectedMatchId]);
 
   // Load moments
@@ -95,7 +111,8 @@ function RecognitionListContent() {
     if (!selectedMatchId) return;
     const fetchMoments = async () => {
       try {
-        const res = await fetch(`/api/match-moments?matchId=${encodeURIComponent(selectedMatchId)}&_t=${Date.now()}`);
+        const q = isAuction ? `auctionId=${encodeURIComponent(selectedMatchId)}` : `matchId=${encodeURIComponent(selectedMatchId)}`;
+        const res = await fetch(`/api/match-moments?${q}&_t=${Date.now()}`);
         const json = await res.json();
         if (json.success && Array.isArray(json.data)) {
           setMoments(sortMatchMoments(json.data));
@@ -107,14 +124,15 @@ function RecognitionListContent() {
       }
     };
     fetchMoments();
-  }, [selectedMatchId]);
+  }, [selectedMatchId, isAuction]);
 
   // Load recognitions
   const fetchRecognitions = useCallback(async () => {
     setLoading(true);
     try {
+      const q = isAuction ? `auctionId=${encodeURIComponent(selectedMatchId)}` : `matchId=${encodeURIComponent(selectedMatchId)}`;
       const url = selectedMatchId
-        ? `/api/visible-recognition?matchId=${encodeURIComponent(selectedMatchId)}&_t=${Date.now()}`
+        ? `/api/visible-recognition?${q}&_t=${Date.now()}`
         : `/api/visible-recognition?_t=${Date.now()}`;
       const res = await fetch(url);
       const json = await res.json();
@@ -128,7 +146,7 @@ function RecognitionListContent() {
     } finally {
       setLoading(false);
     }
-  }, [selectedMatchId]);
+  }, [selectedMatchId, isAuction]);
 
   useEffect(() => {
     fetchRecognitions();
@@ -175,7 +193,8 @@ function RecognitionListContent() {
       {/* Stepper Header */}
       <CoreEngineStepper
         currentStepKey="recognition"
-        matchId={selectedMatchId}
+        auctionId={isAuction ? selectedMatchId : undefined}
+        matchId={!isAuction ? selectedMatchId : undefined}
         momentId={selectedMomentId}
         compact
       />
@@ -209,7 +228,7 @@ function RecognitionListContent() {
             <RefreshCw size={15} />
           </button>
           <Link
-            href={`/admin/core-engine/visible-recognition/add${selectedMatchId ? `?matchId=${selectedMatchId}` : ""}${selectedMomentId ? `&momentId=${selectedMomentId}` : ""}`}
+            href={`/admin/core-engine/visible-recognition/add${selectedMatchId ? (isAuction ? `?auctionId=${selectedMatchId}` : `?matchId=${selectedMatchId}`) : ""}${selectedMomentId ? `&momentId=${selectedMomentId}` : ""}`}
           >
             <button className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 hover:opacity-95 text-white text-xs font-black transition-all shadow-md">
               <Plus size={15} />
@@ -239,7 +258,7 @@ function RecognitionListContent() {
       <div className="p-4 rounded-2xl bg-[#111625] border border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
         <div>
           <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-            Match Fixture
+            Event Anchor (Match or Auction)
           </label>
           <select
             value={selectedMatchId}
@@ -249,13 +268,24 @@ function RecognitionListContent() {
             }}
             className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500 font-medium"
           >
-            <option value="">-- All Matches --</option>
-            <option value="none">None (No Match / General Recognitions)</option>
-            {matches.map((m) => (
-              <option key={m.match_id} value={m.match_id}>
-                {m.team1} vs {m.team2}
-              </option>
-            ))}
+            <option value="">-- All Events --</option>
+            <optgroup label="🏏 Cricket Matches">
+              <option value="none">None (No Match / General Recognitions)</option>
+              {matches.map((m) => (
+                <option key={m.match_id} value={m.match_id}>
+                  {m.team1} vs {m.team2}
+                </option>
+              ))}
+            </optgroup>
+            {auctions.length > 0 && (
+              <optgroup label="🔨 Auction Events">
+                {auctions.map((a) => (
+                  <option key={a.auctionId} value={a.auctionId}>
+                    {a.title} ({a.league || "Auction"})
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </div>
 

@@ -43,15 +43,19 @@ interface MatchMomentItem {
 function MomentListContent() {
   const searchParams = useSearchParams();
   const urlMatchId = searchParams.get("matchId") || "";
+  const urlAuctionId = searchParams.get("auctionId") || "";
 
   const [matches, setMatches] = useState<MatchOption[]>([]);
-  const [selectedMatchId, setSelectedMatchId] = useState<string>(urlMatchId);
+  const [auctions, setAuctions] = useState<{ auctionId: string; title: string; league?: string }[]>([]);
+  const [selectedMatchId, setSelectedMatchId] = useState<string>(urlAuctionId || urlMatchId);
   const [moments, setMoments] = useState<MatchMomentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  // Load matches
+  const isAuction = selectedMatchId.startsWith("AUC-") || selectedMatchId.startsWith("AUCTION#") || Boolean(auctions.find(a => a.auctionId === selectedMatchId));
+
+  // Load matches and auctions
   useEffect(() => {
     const fetchMatches = async () => {
       try {
@@ -71,15 +75,29 @@ function MomentListContent() {
         console.warn("Failed to load matches", err);
       }
     };
+    const fetchAuctions = async () => {
+      try {
+        const res = await fetch(`/api/auctions?limit=1000&_t=${Date.now()}`);
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data)) {
+          setAuctions(json.data);
+        }
+      } catch (err) {
+        console.warn("Failed to load auctions", err);
+      }
+    };
     fetchMatches();
-  }, [selectedMatchId]);
+    fetchAuctions();
+  }, []);
 
-  // Load moments for selected match
+  // Load moments for selected match or auction
   const fetchMoments = useCallback(async () => {
     setLoading(true);
     try {
       const url = selectedMatchId
-        ? `/api/match-moments?matchId=${encodeURIComponent(selectedMatchId)}&_t=${Date.now()}`
+        ? (isAuction
+            ? `/api/match-moments?auctionId=${encodeURIComponent(selectedMatchId)}&_t=${Date.now()}`
+            : `/api/match-moments?matchId=${encodeURIComponent(selectedMatchId)}&_t=${Date.now()}`)
         : `/api/match-moments?_t=${Date.now()}`;
       const res = await fetch(url);
       const json = await res.json();
@@ -93,7 +111,7 @@ function MomentListContent() {
     } finally {
       setLoading(false);
     }
-  }, [selectedMatchId]);
+  }, [selectedMatchId, isAuction]);
 
   useEffect(() => {
     fetchMoments();
@@ -138,7 +156,12 @@ function MomentListContent() {
   return (
     <div className="max-w-[1400px] mx-auto p-4 sm:p-6 text-white space-y-6">
       {/* Stepper Header */}
-      <CoreEngineStepper currentStepKey="moment" matchId={selectedMatchId} compact />
+      <CoreEngineStepper
+        currentStepKey="moment"
+        auctionId={isAuction ? selectedMatchId : undefined}
+        matchId={!isAuction ? selectedMatchId : undefined}
+        compact
+      />
 
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-5">
@@ -154,7 +177,7 @@ function MomentListContent() {
                 Moment List
               </h1>
               <p className="text-xs text-gray-400">
-                Review logged over events, anchors, and proceed directly to fan engagement setup
+                Review logged moments, auction sets, and proceed directly to fan engagement setup
               </p>
             </div>
           </div>
@@ -168,7 +191,7 @@ function MomentListContent() {
           >
             <RefreshCw size={15} />
           </button>
-          <Link href={`/admin/core-engine/match-moments/add${selectedMatchId ? `?matchId=${selectedMatchId}` : ""}`}>
+          <Link href={`/admin/core-engine/match-moments/add${selectedMatchId ? (isAuction ? `?auctionId=${selectedMatchId}` : `?matchId=${selectedMatchId}`) : ""}`}>
             <button className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-black transition-all shadow-md">
               <Plus size={15} />
               <span>Add Moment</span>
@@ -197,20 +220,31 @@ function MomentListContent() {
       <div className="p-4 rounded-2xl bg-[#111625] border border-white/10 grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
         <div>
           <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-            Filter by Match Fixture
+            Filter by Event Anchor (Match or Auction)
           </label>
           <select
             value={selectedMatchId}
             onChange={(e) => setSelectedMatchId(e.target.value)}
             className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-medium"
           >
-            <option value="">-- All Matches --</option>
-            <option value="none">None (No Match / General Moments)</option>
-            {matches.map((m) => (
-              <option key={m.match_id} value={m.match_id}>
-                {m.team1} vs {m.team2}
-              </option>
-            ))}
+            <option value="">-- All Events --</option>
+            <optgroup label="🏏 Cricket Matches">
+              <option value="none">None (No Match / General Moments)</option>
+              {matches.map((m) => (
+                <option key={m.match_id} value={m.match_id}>
+                  {m.team1} vs {m.team2}
+                </option>
+              ))}
+            </optgroup>
+            {auctions.length > 0 && (
+              <optgroup label="🔨 Auction Events">
+                {auctions.map((a) => (
+                  <option key={a.auctionId} value={a.auctionId}>
+                    {a.title} ({a.league || "Auction"})
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </div>
 
