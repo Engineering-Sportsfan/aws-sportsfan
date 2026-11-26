@@ -197,7 +197,9 @@ export async function GET(req: NextRequest) {
     // 1b. Fetch match loops from MatchMoments table (MatchMoments-dev, MatchMoments-release, MatchMoments)
     const matchMomentTables = useGsi ? [TABLES.MatchMoments] : getCandidateTableNames(TABLES.MatchMoments);
     const rawSearchMatchId = searchParams.get("matchId");
+    const rawSearchAuctionId = searchParams.get("auctionId");
     const cleanSearchMatchId = rawSearchMatchId ? rawSearchMatchId.replace(/^MATCH#/, "") : null;
+    const cleanSearchAuctionId = rawSearchAuctionId ? rawSearchAuctionId.replace(/^AUCTION#/, "") : null;
     const isNoneSearchMatch = Boolean(
       cleanSearchMatchId &&
         (cleanSearchMatchId.toLowerCase() === "none" || cleanSearchMatchId.toLowerCase() === "global")
@@ -228,26 +230,34 @@ export async function GET(req: NextRequest) {
               // ignore
             }
           }
-        } else if (cleanSearchMatchId) {
-          try {
-            let qKey: Record<string, any> | undefined;
-            do {
-              const qRes = await docClient.send(
-                new QueryCommand({
-                  TableName: table,
-                  KeyConditionExpression: "entityId = :eId AND begins_with(sk, :skpfx)",
-                  ExpressionAttributeValues: {
-                    ":eId": `MATCH#${cleanSearchMatchId}`,
-                    ":skpfx": "LOOP#",
-                  },
-                  ExclusiveStartKey: qKey,
-                })
-              );
-              loopItems.push(...(qRes.Items || []));
-              qKey = qRes.LastEvaluatedKey;
-            } while (qKey);
-          } catch (e) {
-            loopItems = [];
+        } else if (cleanSearchMatchId || cleanSearchAuctionId) {
+          const targetIds = [
+            cleanSearchMatchId ? `MATCH#${cleanSearchMatchId}` : null,
+            cleanSearchAuctionId ? `AUCTION#${cleanSearchAuctionId}` : null,
+            cleanSearchAuctionId ? `MATCH#${cleanSearchAuctionId}` : null,
+          ].filter(Boolean) as string[];
+
+          for (const targetId of targetIds) {
+            try {
+              let qKey: Record<string, any> | undefined;
+              do {
+                const qRes = await docClient.send(
+                  new QueryCommand({
+                    TableName: table,
+                    KeyConditionExpression: "entityId = :eId AND begins_with(sk, :skpfx)",
+                    ExpressionAttributeValues: {
+                      ":eId": targetId,
+                      ":skpfx": "LOOP#",
+                    },
+                    ExclusiveStartKey: qKey,
+                  })
+                );
+                loopItems.push(...(qRes.Items || []));
+                qKey = qRes.LastEvaluatedKey;
+              } while (qKey);
+            } catch (e) {
+              loopItems = [];
+            }
           }
         } else if (useGsi) {
           const r = await queryEngagementIndex(table, partitions, cursor, gsiRows);
@@ -603,12 +613,22 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    const auctionIdParam = searchParams.get("auctionId");
+    if (auctionIdParam) {
+      const cleanTargetAuctionId = auctionIdParam.replace(/^(AUCTION|MATCH)#/i, "").toLowerCase();
+      items = items.filter(i => {
+        const itemAuctionId = String((i as any).auctionId || (i as any).matchId || "").replace(/^(AUCTION|MATCH)#/i, "").toLowerCase();
+        return itemAuctionId === cleanTargetAuctionId;
+      });
+    }
+
     // Support excludeFlipArena or source=match_moment filter
     const sourceParam = searchParams.get("source");
     const categoryParam = searchParams.get("category");
     const shouldExcludeFlipArena =
       searchParams.get("excludeFlipArena") === "true" ||
       sourceParam === "match_moment" ||
+      sourceParam === "auction_moment" ||
       categoryParam === "match_moment";
 
     if (shouldExcludeFlipArena) {
@@ -617,9 +637,12 @@ export async function GET(req: NextRequest) {
         if (i.type === "quiz" && i.quizData?.questions && i.quizData.questions.length > 1) return false;
         if ((i as any).source === "fliparena" || (i as any).category === "fliparena") return false;
         // When explicitly requesting match_moment items, exclude non-match general polls/quizzes
-        if (sourceParam === "match_moment" || categoryParam === "match_moment") {
-          const hasMatchOrMoment = Boolean((i as any).matchId && (i as any).matchId !== "GLOBAL") || Boolean((i as any).momentId || (i as any).loopId);
-          if (!hasMatchOrMoment && (i as any).source !== "match_moment" && i.isMatchMoment !== true) return false;
+        if (sourceParam === "match_moment" || sourceParam === "auction_moment" || categoryParam === "match_moment") {
+          const hasMatchOrMoment =
+            Boolean((i as any).matchId && (i as any).matchId !== "GLOBAL") ||
+            Boolean((i as any).momentId || (i as any).loopId) ||
+            Boolean((i as any).auctionId);
+          if (!hasMatchOrMoment && (i as any).source !== "match_moment" && (i as any).source !== "auction_moment" && i.isMatchMoment !== true) return false;
         }
         return true;
       });
@@ -637,7 +660,11 @@ export async function GET(req: NextRequest) {
         room_1794673347552_s4myci4: ["room_1794626290343_05dr3md", "room_1794564790526_juxls71"],
       };
       const effectiveRoomIds = DEMO_ROOM_ALIASES[roomIdParam] || [roomIdParam];
-      items = items.filter(i => effectiveRoomIds.includes(String((i as any).roomId || "")));
+      items = items.filter(i => {
+        // Auction cards or cards explicitly tied to an auction match by auction
+        if (auctionIdParam && ((i as any).auctionId || (i as any).isAuctionMoment)) return true;
+        return effectiveRoomIds.includes(String((i as any).roomId || ""));
+      });
     } else {
       items = items.filter(i => !(i as any).seedDemo);
     }
@@ -1534,12 +1561,24 @@ export async function POST(req: NextRequest) {
     // Dual Write to DynamoDB + Firestore
     await dualWrite("engagements", id, TABLES.SocialAndContent, dynamoItem);
 
-    // If this engagement belongs to a match moment (or has matchId), dual-write to MatchMoments table
-    if (newEngagement.isMatchMoment || newEngagement.source === "match_moment" || newEngagement.matchId) {
+    // If this engagement belongs to a match moment or auction (or has matchId / auctionId), dual-write to MatchMoments table
+    if (
+      newEngagement.isMatchMoment ||
+      newEngagement.source === "match_moment" ||
+      newEngagement.source === "auction_moment" ||
+      newEngagement.matchId ||
+      newEngagement.auctionId
+    ) {
       try {
-        const isNoneMatch = !newEngagement.matchId || String(newEngagement.matchId).toLowerCase() === "none" || String(newEngagement.matchId).toLowerCase() === "global";
-        const matchPartitionKey = isNoneMatch ? "MATCH#GLOBAL" : `MATCH#${newEngagement.matchId}`;
-        const matchDocPrefix = isNoneMatch ? "GLOBAL" : newEngagement.matchId;
+        const isAuction = Boolean(newEngagement.auctionId || (newEngagement.matchId && /^AUC[#-]/i.test(newEngagement.matchId)));
+        const cleanParentId = String(newEngagement.auctionId || newEngagement.matchId || "").replace(/^(MATCH|AUCTION)#/i, "");
+        const isNoneMatch = !cleanParentId || cleanParentId.toLowerCase() === "none" || cleanParentId.toLowerCase() === "global";
+        const matchPartitionKey = isNoneMatch
+          ? "MATCH#GLOBAL"
+          : isAuction
+          ? `AUCTION#${cleanParentId}`
+          : `MATCH#${cleanParentId}`;
+        const matchDocPrefix = isNoneMatch ? "GLOBAL" : cleanParentId;
         await dualWrite({
           tableName: TABLES.MatchMoments,
           dynamoItem: withEngagementGsiKeys({
