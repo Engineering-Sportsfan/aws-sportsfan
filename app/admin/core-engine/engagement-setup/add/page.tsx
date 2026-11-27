@@ -889,7 +889,7 @@ function AddEngagementContent() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-                Select Event (Match or Auction) *
+                Select Event (Match or Non-Match) *
               </label>
               <select
                 value={selectedMatchId}
@@ -911,8 +911,8 @@ function AddEngagementContent() {
                 className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 font-medium"
               >
                 <option value="">-- Select Event Anchor --</option>
-                <optgroup label="🏏 Cricket Matches">
-                  <option value="none">None (No Match / General Engagement)</option>
+                <option value="none">None (No Match / General Engagement)</option>
+                <optgroup label="🏏 Matches">
                   {matches.map((m) => (
                     <option key={m.match_id} value={m.match_id}>
                       {m.team1} vs {m.team2} ({m.format || "Match"})
@@ -920,7 +920,7 @@ function AddEngagementContent() {
                   ))}
                 </optgroup>
                 {auctions.length > 0 && (
-                  <optgroup label="🔨 Auction Events">
+                  <optgroup label="🔨 Non-Match">
                     {auctions.map((a) => (
                       <option key={a.auctionId} value={a.auctionId}>
                         {a.title} ({a.league || "Auction"})

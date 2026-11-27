@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import CoreEngineStepper from "../../components/CoreEngineStepper";
 
-type EventCategory = "match" | "non-match";
+type EventCategory = "match" | "non-match" | "";
 
 interface MatchFormState {
   // Category
@@ -87,9 +87,14 @@ const normalizeGender = (g?: unknown): string => {
   return "Mens";
 };
 
-const createEmptyForm = (category: EventCategory = "match"): MatchFormState => ({
+const createEmptyForm = (category: EventCategory = ""): MatchFormState => ({
   eventCategory: category,
-  entityId: category === "match" ? generateRandomMatchId() : generateRandomAuctionId(),
+  entityId:
+    category === "match"
+      ? generateRandomMatchId()
+      : category === "non-match"
+      ? generateRandomAuctionId()
+      : "",
   // Match
   team1: "",
   team1_short: "",
@@ -105,7 +110,7 @@ const createEmptyForm = (category: EventCategory = "match"): MatchFormState => (
   season: new Date().getFullYear().toString(),
   title: "",
   // Venue, Format & Date
-  format: category === "match" ? "T20" : "T20",
+  format: "T20",
   venue: "",
   city: "",
   date: new Date().toISOString().split("T")[0],
@@ -122,17 +127,15 @@ const createEmptyForm = (category: EventCategory = "match"): MatchFormState => (
 function AddMatchContent() {
   const searchParams = useSearchParams();
   const editId = searchParams.get("editId");
-  const queryAuctionId = searchParams.get("auctionId");
-  const queryMatchId = searchParams.get("matchId");
-  const queryEventType = searchParams.get("eventType") as EventCategory | null;
 
-  // Determine initial event category
+  // Determine initial event category (always unselected "" by default so user selects it)
+  // Only pre-set if actively editing an existing entity by editId
   const initialCategory: EventCategory =
-    queryEventType === "non-match" ||
-    Boolean(queryAuctionId) ||
-    (Boolean(editId) && editId?.startsWith("AUC-"))
+    editId && editId.startsWith("AUC-")
       ? "non-match"
-      : "match";
+      : editId && editId.startsWith("MATCH-")
+      ? "match"
+      : "";
 
   const [form, setForm] = useState<MatchFormState>(() => createEmptyForm(initialCategory));
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -144,41 +147,23 @@ function AddMatchContent() {
     category?: EventCategory;
   } | null>(null);
 
-  // Sync category from URL parameter changes if not submitted
+  // Load existing data only if editId is provided
   useEffect(() => {
-    if (queryEventType === "non-match" || queryAuctionId) {
-      setForm((prev) => ({
-        ...prev,
-        eventCategory: "non-match",
-        entityId: queryAuctionId || prev.entityId.startsWith("AUC-") ? prev.entityId : generateRandomAuctionId(),
-      }));
-    } else if (queryEventType === "match" || queryMatchId) {
-      setForm((prev) => ({
-        ...prev,
-        eventCategory: "match",
-        entityId: queryMatchId || prev.entityId.startsWith("MATCH-") ? prev.entityId : generateRandomMatchId(),
-      }));
-    }
-  }, [queryEventType, queryAuctionId, queryMatchId]);
+    if (!editId) return;
 
-  // Load existing data if editId is provided
-  useEffect(() => {
-    const activeEditId = editId || queryAuctionId || queryMatchId;
-    if (!activeEditId) return;
-
-    const isAuction = activeEditId.startsWith("AUC-") || initialCategory === "non-match";
+    const isAuction = editId.startsWith("AUC-");
 
     if (isAuction) {
       // Load Auction data
       const fetchAuction = async () => {
         try {
-          const res = await fetch(`/api/auctions/${encodeURIComponent(activeEditId)}?_t=${Date.now()}`);
+          const res = await fetch(`/api/auctions/${encodeURIComponent(editId)}?_t=${Date.now()}`);
           const json = await res.json();
           if (json.success && json.data) {
             const a = json.data;
             setForm({
               eventCategory: "non-match",
-              entityId: String(a.auctionId || a.id || activeEditId),
+              entityId: String(a.auctionId || a.id || editId),
               team1: "",
               team1_short: "",
               team2: "",
@@ -220,12 +205,12 @@ function AddMatchContent() {
           const json = await res.json();
           if (json.success && Array.isArray(json.data)) {
             const match = json.data.find(
-              (m: Record<string, unknown>) => (m.match_id || m.id) === activeEditId
+              (m: Record<string, unknown>) => (m.match_id || m.id) === editId
             );
             if (match) {
               setForm({
                 eventCategory: "match",
-                entityId: String(match.match_id || match.id || activeEditId),
+                entityId: String(match.match_id || match.id || editId),
                 team1: String(match.team1 || match.home_team || ""),
                 team1_short: String(match.team1_short || ""),
                 team2: String(match.team2 || match.away_team || ""),
@@ -258,12 +243,17 @@ function AddMatchContent() {
       };
       fetchMatch();
     }
-  }, [editId, queryAuctionId, queryMatchId, initialCategory]);
+  }, [editId]);
 
   const handleCategorySwitch = (cat: EventCategory) => {
     if (form.eventCategory === cat) return;
     setForm((prev) => {
-      const nextId = cat === "match" ? generateRandomMatchId() : generateRandomAuctionId();
+      let nextId = "";
+      if (cat === "match") {
+        nextId = prev.entityId.startsWith("MATCH-") ? prev.entityId : generateRandomMatchId();
+      } else if (cat === "non-match") {
+        nextId = prev.entityId.startsWith("AUC-") ? prev.entityId : generateRandomAuctionId();
+      }
       return {
         ...prev,
         eventCategory: cat,
@@ -375,7 +365,7 @@ function AddMatchContent() {
           rules: form.rules || "",
         };
 
-        const isEditing = Boolean(editId || queryAuctionId);
+        const isEditing = Boolean(editId);
         const endpoint = isEditing
           ? `/api/auctions/${encodeURIComponent(payload.auctionId)}`
           : "/api/auctions";
@@ -415,6 +405,7 @@ function AddMatchContent() {
   };
 
   const isMatch = form.eventCategory === "match";
+  const isNonMatch = form.eventCategory === "non-match";
 
   return (
     <div className="max-w-[1240px] mx-auto p-4 sm:p-6 text-white space-y-6">
@@ -422,44 +413,50 @@ function AddMatchContent() {
       <CoreEngineStepper
         currentStepKey="match"
         matchId={isMatch ? form.entityId : undefined}
-        auctionId={!isMatch ? form.entityId : undefined}
+        auctionId={isNonMatch ? form.entityId : undefined}
         compact
       />
 
       {/* Top Action Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-5">
         <div className="flex items-center gap-3">
-          <Link href={isMatch ? "/admin/core-engine/matches/list" : "/admin/core-engine/auctions/list"}>
+          <Link href="/admin/core-engine/matches/list">
             <button className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white transition-colors border border-white/10">
               <ArrowLeft size={16} />
             </button>
           </Link>
           <div>
             <h1 className="text-2xl font-black text-white tracking-tight flex items-center gap-2">
-              <span>{isMatch ? "🏏" : "🔨"}</span>
+              <span>{isMatch ? "🏏" : isNonMatch ? "⚡" : "⚡"}</span>
               <span>
                 {editId
                   ? isMatch
                     ? "Edit Match"
-                    : "Edit Non-Match Event"
+                    : isNonMatch
+                    ? "Edit Non-Match Event"
+                    : "Edit Event"
                   : isMatch
                   ? "Add Match"
-                  : "Add Non-Match Event"}
+                  : isNonMatch
+                  ? "Add Non-Match Event"
+                  : "Add Event"}
               </span>
             </h1>
             <p className="text-xs text-gray-400">
               {isMatch
                 ? "Register live cricket fixtures, venues, formats, and broadcast status"
-                : "Register auctions, player drafts, and special non-match events for fan prediction loops"}
+                : isNonMatch
+                ? "Register auctions, player drafts, and special non-match events for fan prediction loops"
+                : "Select an event category below to register a Match or Non-Match event"}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          <Link href={isMatch ? "/admin/core-engine/matches/list" : "/admin/core-engine/auctions/list"}>
+          <Link href="/admin/core-engine/matches/list">
             <button className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-all flex items-center gap-1.5">
               <List size={14} />
-              <span>{isMatch ? "Match List" : "Auction List"}</span>
+              <span>Event List</span>
             </button>
           </Link>
         </div>
@@ -485,14 +482,15 @@ function AddMatchContent() {
           <label className="text-[11px] font-bold text-gray-300 uppercase tracking-wider">
             Event Category:
           </label>
-          <div className="relative min-w-[220px]">
+          <div className="relative min-w-[240px]">
             <select
               value={form.eventCategory}
               onChange={(e) => handleCategorySwitch(e.target.value as EventCategory)}
               className="w-full appearance-none bg-[#0a0d17] border-2 border-pink-500/40 hover:border-pink-500 rounded-xl px-4 py-2 text-xs font-black text-white focus:outline-none transition-all cursor-pointer shadow-inner pr-9"
             >
+              <option value="">-- Select Event Category --</option>
               <option value="match">🏏 Match (Cricket Fixture)</option>
-              <option value="non-match">🔨 Non-Match</option>
+              <option value="non-match">⚡ Non-Match</option>
             </select>
             <ChevronDown
               size={15}
@@ -537,8 +535,52 @@ function AddMatchContent() {
         </div>
       )}
 
-      {/* Unified Form */}
-      <form onSubmit={handleSubmit} className="space-y-6">
+      {/* When no category is selected yet, prompt the user */}
+      {!form.eventCategory ? (
+        <div className="p-8 sm:p-12 rounded-2xl bg-[#111625] border border-dashed border-white/20 text-center space-y-6 shadow-xl">
+          <div className="max-w-md mx-auto space-y-2">
+            <div className="w-12 h-12 rounded-2xl bg-pink-500/10 text-pink-400 border border-pink-500/30 flex items-center justify-center mx-auto text-xl font-bold">
+              ⚡
+            </div>
+            <h2 className="text-base font-black text-white">Select Event Category to Begin</h2>
+            <p className="text-xs text-gray-400">
+              Please choose whether you want to set up a standard Cricket Match or a Non-Match event.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-xl mx-auto pt-2">
+            <button
+              type="button"
+              onClick={() => handleCategorySwitch("match")}
+              className="p-5 rounded-2xl bg-gradient-to-b from-[#141b2d] to-[#0c101d] border-2 border-white/10 hover:border-pink-500/70 hover:shadow-lg hover:shadow-pink-500/10 transition-all text-left group cursor-pointer"
+            >
+              <div className="text-2xl mb-2 group-hover:scale-110 transition-transform">🏏</div>
+              <h3 className="text-sm font-black text-white group-hover:text-pink-400 transition-colors">
+                Match
+              </h3>
+              <p className="text-[11px] text-gray-400 mt-1 leading-relaxed">
+                Cricket Fixtures with Teams, Overs, Target, Toss &amp; Match State
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleCategorySwitch("non-match")}
+              className="p-5 rounded-2xl bg-gradient-to-b from-[#141b2d] to-[#0c101d] border-2 border-white/10 hover:border-amber-500/70 hover:shadow-lg hover:shadow-amber-500/10 transition-all text-left group cursor-pointer"
+            >
+              <div className="text-2xl mb-2 group-hover:scale-110 transition-transform">⚡</div>
+              <h3 className="text-sm font-black text-white group-hover:text-amber-400 transition-colors">
+                Non-Match
+              </h3>
+              <p className="text-[11px] text-gray-400 mt-1 leading-relaxed">
+                Non-Match Events, Player Drafts, Sets, Purses &amp; Bidding Stages
+              </p>
+            </button>
+          </div>
+        </div>
+      ) : (
+        /* Unified Form */
+        <form onSubmit={handleSubmit} className="space-y-6">
         {/* ========================================================
             CASE A: MATCH SELECTED
         ======================================================== */}
@@ -772,14 +814,14 @@ function AddMatchContent() {
                   <label className="block text-[11px] font-bold text-gray-300 uppercase tracking-wider mb-1">
                     Type *
                   </label>
-                  <input
-                    type="text"
+                  <select
                     required
-                    value={form.nonMatchType}
+                    value={form.nonMatchType || "Auction"}
                     onChange={(e) => handleFieldChange("nonMatchType", e.target.value)}
-                    placeholder="e.g. Auction, Mega Auction, Player Draft"
                     className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-bold"
-                  />
+                  >
+                    <option value="Auction">Auction</option>
+                  </select>
                 </div>
 
                 {/* 2. League */}
@@ -863,7 +905,7 @@ function AddMatchContent() {
                     className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-semibold"
                   >
                     <option value="T20">T20</option>
-                    <option value="T20I">T20I</option>
+                      <option value="T20I">T10</option>
                   </select>
                 </div>
 
@@ -939,19 +981,7 @@ function AddMatchContent() {
                   />
                 </div>
 
-                {/* 7. Event Stage / Round */}
-                <div>
-                  <label className="block text-[11px] font-bold text-gray-300 uppercase tracking-wider mb-1">
-                    Event Stage / Round
-                  </label>
-                  <input
-                    type="text"
-                    value={form.stage}
-                    onChange={(e) => handleFieldChange("stage", e.target.value)}
-                    placeholder="e.g. Day 1 - Marquee Set, Round 1"
-                    className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
-                  />
-                </div>
+
 
                 {/* 8. Broadcast Status */}
                 <div>
@@ -1048,7 +1078,7 @@ function AddMatchContent() {
           </button>
 
           <div className="flex items-center gap-2">
-            <Link href={isMatch ? "/admin/core-engine/matches/list" : "/admin/core-engine/auctions/list"}>
+            <Link href="/admin/core-engine/matches/list">
               <button
                 type="button"
                 className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-bold transition-all"
@@ -1083,6 +1113,7 @@ function AddMatchContent() {
           </div>
         </div>
       </form>
+      )}
     </div>
   );
 }

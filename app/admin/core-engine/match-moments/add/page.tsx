@@ -40,6 +40,7 @@ interface MatchMomentItem {
   id: string;
   momentId: string;
   matchId: string;
+  auctionId?: string;
   innings: number;
   phase?: string;
   overs: string;
@@ -51,6 +52,13 @@ interface MatchMomentItem {
   event: string;
   matchMoment: string;
   description?: string;
+  set?: string;
+  auctionSet?: string;
+  momentType?: string;
+  player?: string;
+  playerName?: string;
+  price?: number;
+  buyingTeam?: string;
 }
 
 const PHASE_OPTIONS = [
@@ -67,6 +75,13 @@ const AUCTION_PHASE_OPTIONS = [
   "Pre Auction",
   "Auction Day",
   "Post Auction",
+];
+
+const AUCTION_MOMENT_TYPES = [
+  "Sold",
+  "Unsold",
+  "Record bid",
+  "Announcement",
 ];
 
 const OVERS_PATTERN = /^\d{1,3}(\.[0-6])?(\s*overs?)?$/i;
@@ -141,6 +156,13 @@ function AddMomentContent() {
   const [event, setEvent] = useState<string>("");
   const [matchMoment, setMatchMoment] = useState<string>("");
   const [description, setDescription] = useState<string>("");
+
+  // Auction specific fields
+  const [auctionSet, setAuctionSet] = useState<string>("");
+  const [momentType, setMomentType] = useState<string>("");
+  const [player, setPlayer] = useState<string>("");
+  const [price, setPrice] = useState<string>("");
+  const [buyingTeam, setBuyingTeam] = useState<string>("");
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitResult, setSubmitResult] = useState<{
@@ -222,6 +244,7 @@ function AddMomentContent() {
           if (m) {
             setMomentId(m.momentId);
             if (m.matchId) setSelectedMatchId(m.matchId);
+            else if (m.auctionId) setSelectedMatchId(m.auctionId);
             const resolvedPhase =
               m.phase ||
               (Number(m.innings) === 0
@@ -242,6 +265,11 @@ function AddMomentContent() {
             setEvent(m.event || "");
             setMatchMoment(m.matchMoment || "");
             setDescription(m.description || "");
+            setAuctionSet(m.set || m.auctionSet || "");
+            setMomentType(m.momentType || "");
+            setPlayer(m.player || m.playerName || "");
+            setPrice(m.price !== undefined && m.price !== null ? String(m.price) : "");
+            setBuyingTeam(m.buyingTeam || "");
           }
         }
       } catch (err) {
@@ -283,13 +311,18 @@ function AddMomentContent() {
     setEvent("");
     setMatchMoment("");
     setDescription("");
+    setAuctionSet("");
+    setMomentType("");
+    setPlayer("");
+    setPrice("");
+    setBuyingTeam("");
     setSubmitResult(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedMatchId) {
-      setSubmitResult({ success: false, message: "Please select a match" });
+      setSubmitResult({ success: false, message: isAuction ? "Please select an auction event" : "Please select a match" });
       return;
     }
     if (isPreMatch && !timingLabel.trim() && !matchOverTimestamp.trim()) {
@@ -308,7 +341,7 @@ function AddMomentContent() {
       return;
     }
     if (!event.trim()) {
-      setSubmitResult({ success: false, message: "Please enter event headline / play description" });
+      setSubmitResult({ success: false, message: isAuction ? "Please enter auction event headline" : "Please enter event headline / play description" });
       return;
     }
 
@@ -332,11 +365,23 @@ function AddMomentContent() {
     const payload = {
       momentId: finalMomentId,
       matchId: isNone ? "none" : selectedMatchId,
-      ...(isAuction ? { auctionId: selectedMatchId, eventType: "auction" } : {}),
+      ...(isAuction
+        ? {
+            auctionId: selectedMatchId,
+            eventType: "auction",
+            set: auctionSet.trim(),
+            auctionSet: auctionSet.trim(),
+            momentType: momentType.trim(),
+            player: player.trim(),
+            playerName: player.trim(),
+            price: price.trim() !== "" ? Number(price) : undefined,
+            buyingTeam: buyingTeam.trim(),
+          }
+        : {}),
       innings: isNone || isAuction ? 0 : innings,
       phase: phase || (isAuction ? "Auction Round" : isNone ? "General" : innings === 2 ? "2nd Innings" : "1st Innings"),
-      overs: overs.trim(),
-      score: score.trim(),
+      overs: isAuction ? "" : overs.trim(),
+      score: isAuction ? "" : score.trim(),
       ...(cleanTiming ? { timingLabel: cleanTiming } : {}),
       ...(isPreMatch && cleanTiming ? { preMatchOffset: cleanTiming } : {}),
       matchOverTimestamp: matchOverTimestamp.trim() || (isPreMatch ? cleanTiming : ""),
@@ -453,21 +498,48 @@ function AddMomentContent() {
       <div className="p-4 rounded-2xl bg-[#111625] border border-amber-500/20 space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-            <Sparkles size={14} /> Quick Moment Templates (Optional 1-Click Pick)
+            <Sparkles size={14} /> {isAuction ? "Quick Auction Moment Templates (Optional 1-Click Pick)" : "Quick Moment Templates (Optional 1-Click Pick)"}
           </span>
-          <span className="text-[11px] text-gray-400">Click to select category</span>
+          <span className="text-[11px] text-gray-400">Click to fill headline & moment</span>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          {MATCH_MOMENTS_LIBRARY.slice(0, 7).map((tpl) => (
-            <button
-              key={tpl.templateId}
-              type="button"
-              onClick={() => handleApplyPresetTemplate(tpl)}
-              className="px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-[11px] font-bold transition-all"
-            >
-              ⚡ {tpl.sportsMoment}
-            </button>
-          ))}
+          {isAuction ? (
+            [
+              { label: "🔨 Record Buy", event: "Green sold to KKR for ₹25.20 Cr", moment: "Record Buy", type: "Record bid", set: "Set 1 – Marquee", player: "Cameron Green", team: "KKR", price: "252000000" },
+              { label: "💰 Marquee Sold", event: "Rishabh Pant sold to LSG for ₹27.00 Cr", moment: "Marquee Sold", type: "Sold", set: "Set 1 – Marquee", player: "Rishabh Pant", team: "LSG", price: "270000000" },
+              { label: "❌ Unsold Player", event: "Steve Smith goes Unsold in Round 1", moment: "Unsold Surprise", type: "Unsold", set: "Set 2 – Batsmen", player: "Steve Smith", team: "", price: "" },
+              { label: "⚡ Accelerated Bid", event: "Phil Salt sold to RCB for ₹11.50 Cr", moment: "Accelerated Round Buy", type: "Sold", set: "Set 6 – Accelerated", player: "Phil Salt", team: "RCB", price: "115000000" },
+              { label: "📢 Phase Announcement", event: "Accelerated Auction Phase begins", moment: "Auction Announcement", type: "Announcement", set: "Accelerated Round", player: "", team: "", price: "" },
+            ].map((tpl) => (
+              <button
+                key={tpl.label}
+                type="button"
+                onClick={() => {
+                  setEvent(tpl.event);
+                  setMatchMoment(tpl.moment);
+                  setMomentType(tpl.type);
+                  if (tpl.set) setAuctionSet(tpl.set);
+                  if (tpl.player) setPlayer(tpl.player);
+                  if (tpl.team) setBuyingTeam(tpl.team);
+                  if (tpl.price) setPrice(tpl.price);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-[11px] font-bold transition-all"
+              >
+                {tpl.label}
+              </button>
+            ))
+          ) : (
+            MATCH_MOMENTS_LIBRARY.slice(0, 7).map((tpl) => (
+              <button
+                key={tpl.templateId}
+                type="button"
+                onClick={() => handleApplyPresetTemplate(tpl)}
+                className="px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-[11px] font-bold transition-all"
+              >
+                ⚡ {tpl.sportsMoment}
+              </button>
+            ))
+          )}
         </div>
       </div>
 
@@ -553,7 +625,7 @@ function AddMomentContent() {
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
             <div>
               <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-                Select Event (Match or Auction) *
+                Select Event (Match or Non-Match) *
               </label>
               <select
                 value={selectedMatchId}
@@ -577,8 +649,8 @@ function AddMomentContent() {
                 className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
               >
                 <option value="">-- Select Event Anchor --</option>
-                <optgroup label="🏏 Cricket Matches">
-                  <option value="none">None (No Match / General Moment)</option>
+                <option value="none">None (No Match / General Moment)</option>
+                <optgroup label="🏏 Matches">
                   {matches.map((m) => (
                     <option key={m.match_id} value={m.match_id}>
                       {m.team1} vs {m.team2} ({m.format || "T20"})
@@ -586,7 +658,7 @@ function AddMomentContent() {
                   ))}
                 </optgroup>
                 {auctions.length > 0 && (
-                  <optgroup label="🔨 Auction Events">
+                  <optgroup label="🔨 Non-Match">
                     {auctions.map((a) => (
                       <option key={a.auctionId} value={a.auctionId}>
                         {a.title} ({a.league || "Auction"})
@@ -624,94 +696,191 @@ function AddMomentContent() {
               </select>
             </div>
 
-            {phase === "Strategic Timeout" && (
-              <div>
-                <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-                  Timeout Innings
-                </label>
-                <div className="flex gap-2">
-                  {([1, 2] as const).map((inn) => (
-                    <button
-                      key={inn}
-                      type="button"
-                      onClick={() => setTimeoutInnings(inn)}
-                      className={`flex-1 py-2 rounded-xl border text-xs font-bold transition-all ${
-                        timeoutInnings === inn
-                          ? "bg-amber-500/20 border-amber-500 text-amber-300"
-                          : "bg-[#0a0d17] border-white/10 text-gray-400 hover:text-white"
-                      }`}
-                    >
-                      {inn === 1 ? "1st Innings" : "2nd Innings"}
-                    </button>
-                  ))}
+            {isAuction ? (
+              <>
+                {/* Set: which round of the auction (e.g. "Set 2 – All-Rounders") */}
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
+                    Set (Auction Round) *
+                  </label>
+                  <input
+                    type="text"
+                    value={auctionSet}
+                    onChange={(e) => setAuctionSet(e.target.value)}
+                    placeholder='e.g. Set 2 – All-Rounders'
+                    className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                  />
+                  <span className="text-[10px] text-gray-500 block mt-1">
+                    Which round of the auction (e.g. "Set 2 – All-Rounders")
+                  </span>
                 </div>
-              </div>
-            )}
 
-            {isPreMatch ? (
-              <div>
-                <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-                  Pre-Match Timing Offset *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={timingLabel}
-                  onChange={(e) => setTimingLabel(e.target.value)}
-                  placeholder="e.g. T–48h, T–60m, T–30m, T–5m"
-                  className="w-full bg-[#0a0d17] border border-cyan-500/30 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400 font-mono"
-                />
-                <span className="text-[10px] text-gray-500 block mt-1">
-                  Use any T–offset (e.g. T–48h, T–24h to Start-of-match, T–60m, T–5m) — no over required
-                </span>
-              </div>
-            ) : isInningsBreak || isPostMatch ? (
-              <div>
-                <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-                  Stage / Timing Label (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={timingLabel}
-                  onChange={(e) => setTimingLabel(e.target.value)}
-                  placeholder={isInningsBreak ? "e.g. End of 1st innings" : "e.g. Final result or Player of the Match"}
-                  className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
-                />
-                <span className="text-[10px] text-gray-500 block mt-1">
-                  Sorted {isInningsBreak ? "between 1st and 2nd innings" : "at the end after 2nd innings"}
-                </span>
-              </div>
+                {/* Moment Type: Sold, Unsold, Record bid, Announcement */}
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
+                    Moment Type *
+                  </label>
+                  <select
+                    value={momentType}
+                    onChange={(e) => setMomentType(e.target.value)}
+                    className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-bold"
+                  >
+                    <option value="">-- Select Moment Type --</option>
+                    {AUCTION_MOMENT_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-[10px] text-gray-500 block mt-1">
+                    Sold, Unsold, Record bid, Announcement
+                  </span>
+                </div>
+
+                {/* Player: who the moment is about */}
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
+                    Player
+                  </label>
+                  <input
+                    type="text"
+                    value={player}
+                    onChange={(e) => setPlayer(e.target.value)}
+                    placeholder="e.g. Cameron Green"
+                    className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                  />
+                  <span className="text-[10px] text-gray-500 block mt-1">
+                    Who the moment is about
+                  </span>
+                </div>
+
+                {/* Price: the sale price, stored as one number */}
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
+                    Price (Sale Price)
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={price}
+                    onChange={(e) => setPrice(e.target.value)}
+                    placeholder="e.g. 252000000 or 25.20"
+                    className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
+                  />
+                  <span className="text-[10px] text-gray-500 block mt-1">
+                    The sale price, stored as one number
+                  </span>
+                </div>
+
+                {/* Buying Team: who bought the player */}
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
+                    Buying Team
+                  </label>
+                  <input
+                    type="text"
+                    value={buyingTeam}
+                    onChange={(e) => setBuyingTeam(e.target.value)}
+                    placeholder="e.g. KKR"
+                    className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                  />
+                  <span className="text-[10px] text-gray-500 block mt-1">
+                    Who bought the player
+                  </span>
+                </div>
+              </>
             ) : (
-              <div>
-                <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-                  Over or Checkpoint *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={overs}
-                  onChange={(e) => setOvers(e.target.value)}
-                  placeholder="e.g. 10.2, Powerplay end, 20 overs"
-                  className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
-                />
-                <span className="text-[10px] text-gray-500 block mt-1">
-                  Balls 0–6 after dot (e.g. 14.0 over), or Powerplay end / End of 1st innings / Match Result
-                </span>
-              </div>
-            )}
+              <>
+                {phase === "Strategic Timeout" && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
+                      Timeout Innings
+                    </label>
+                    <div className="flex gap-2">
+                      {([1, 2] as const).map((inn) => (
+                        <button
+                          key={inn}
+                          type="button"
+                          onClick={() => setTimeoutInnings(inn)}
+                          className={`flex-1 py-2 rounded-xl border text-xs font-bold transition-all ${
+                            timeoutInnings === inn
+                              ? "bg-amber-500/20 border-amber-500 text-amber-300"
+                              : "bg-[#0a0d17] border-white/10 text-gray-400 hover:text-white"
+                          }`}
+                        >
+                          {inn === 1 ? "1st Innings" : "2nd Innings"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
-            <div>
-              <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-                Current Score
-              </label>
-              <input
-                type="text"
-                value={score}
-                onChange={(e) => setScore(e.target.value)}
-                placeholder={isPreMatch || isPostMatch ? "Optional (e.g. Pre-Match or 184/6)" : "e.g. 142/3"}
-                className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
-              />
-            </div>
+                {isPreMatch ? (
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
+                      Pre-Match Timing Offset *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={timingLabel}
+                      onChange={(e) => setTimingLabel(e.target.value)}
+                      placeholder="e.g. T–48h, T–60m, T–30m, T–5m"
+                      className="w-full bg-[#0a0d17] border border-cyan-500/30 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400 font-mono"
+                    />
+                    <span className="text-[10px] text-gray-500 block mt-1">
+                      Use any T–offset (e.g. T–48h, T–24h to Start-of-match, T–60m, T–5m) — no over required
+                    </span>
+                  </div>
+                ) : isInningsBreak || isPostMatch ? (
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
+                      Stage / Timing Label (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={timingLabel}
+                      onChange={(e) => setTimingLabel(e.target.value)}
+                      placeholder={isInningsBreak ? "e.g. End of 1st innings" : "e.g. Final result or Player of the Match"}
+                      className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                    />
+                    <span className="text-[10px] text-gray-500 block mt-1">
+                      Sorted {isInningsBreak ? "between 1st and 2nd innings" : "at the end after 2nd innings"}
+                    </span>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
+                      Over or Checkpoint *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={overs}
+                      onChange={(e) => setOvers(e.target.value)}
+                      placeholder="e.g. 10.2, Powerplay end, 20 overs"
+                      className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
+                    />
+                    <span className="text-[10px] text-gray-500 block mt-1">
+                      Balls 0–6 after dot (e.g. 14.0 over), or Powerplay end / End of 1st innings / Match Result
+                    </span>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
+                    Current Score
+                  </label>
+                  <input
+                    type="text"
+                    value={score}
+                    onChange={(e) => setScore(e.target.value)}
+                    placeholder={isPreMatch || isPostMatch ? "Optional (e.g. Pre-Match or 184/6)" : "e.g. 142/3"}
+                    className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+              </>
+            )}
 
             <div>
               <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
@@ -721,7 +890,7 @@ function AddMomentContent() {
                 type="text"
                 value={matchOverTimestamp}
                 onChange={(e) => setMatchOverTimestamp(e.target.value)}
-                placeholder={isPreMatch ? "e.g. 24 Oct 2026 (optional)" : "Optional label (no forced clock time)"}
+                placeholder={isAuction ? "e.g. Day 1 · Afternoon Session" : isPreMatch ? "e.g. 24 Oct 2026 (optional)" : "Optional label (no forced clock time)"}
                 className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
               />
             </div>
@@ -732,47 +901,66 @@ function AddMomentContent() {
         <div className="p-6 rounded-2xl bg-[#111625] border border-white/10 space-y-6">
           <div className="border-b border-white/5 pb-3">
             <h3 className="text-xs font-black uppercase tracking-wider text-pink-400 flex items-center gap-2">
-              <span>🎯</span> Ball Trigger & Event Description
+              <span>{isAuction ? "🔨" : "🎯"}</span> {isAuction ? "Auction Event & Description" : "Ball Trigger & Event Description"}
             </h3>
           </div>
 
           <div className="space-y-4">
             <div>
-              <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-                Event Headline / Play *
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider">
+                  {isAuction ? "Auction Event Headline *" : "Event Headline / Play *"}
+                </label>
+                {isAuction && (player || buyingTeam || price) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const parts = [
+                        player || "Player",
+                        momentType === "Unsold" ? "goes Unsold" : `sold to ${buyingTeam || "Team"}`,
+                        price ? `for ₹${price}` : "",
+                      ].filter(Boolean).join(" ");
+                      setEvent(parts);
+                      if (!matchMoment) setMatchMoment(momentType === "Record bid" ? "Record Buy" : momentType || "Auction Moment");
+                    }}
+                    className="text-[10px] text-amber-400 hover:text-amber-300 font-bold underline cursor-pointer"
+                  >
+                    Auto-Fill from Auction Details
+                  </button>
+                )}
+              </div>
               <input
                 type="text"
                 required
                 value={event}
                 onChange={(e) => setEvent(e.target.value)}
-                placeholder="e.g. Glenn Phillips c Bumrah b Shami 36(22)"
+                placeholder={isAuction ? 'e.g. Green sold to KKR for ₹25.20 Cr' : "e.g. Glenn Phillips c Bumrah b Shami 36(22)"}
                 className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-pink-500"
               />
             </div>
 
             <div>
               <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-                Match Moment Category / Anchor Trigger
+                {isAuction ? "Auction Moment Category / Anchor Trigger" : "Match Moment Category / Anchor Trigger"}
               </label>
               <input
                 type="text"
                 value={matchMoment}
                 onChange={(e) => setMatchMoment(e.target.value)}
-                placeholder="e.g. Turning Point Dismissal"
+                placeholder={isAuction ? "e.g. Record Buy, Marquee Bidding War, Accelerated Round Buy" : "e.g. Turning Point Dismissal"}
                 className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-pink-500"
               />
             </div>
 
             <div>
               <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-                Engagement Context / Description
+                {isAuction ? "Auction Context / Description" : "Engagement Context / Description"}
               </label>
               <textarea
                 rows={2}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Enter context or note for the engagement prompt..."
+                placeholder={isAuction ? "e.g. Intense bidding war between RCB and KKR ends with Green sold for ₹25.20 Cr..." : "Enter context or note for the engagement prompt..."}
                 className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-pink-500"
               />
             </div>

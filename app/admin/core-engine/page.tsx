@@ -296,16 +296,16 @@ function CoreEngineDashboardContent() {
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <Link href="/admin/core-engine/auctions/list">
+              <Link href="/admin/core-engine/matches/list?category=non-match">
                 <button className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-white font-bold text-xs transition-colors flex items-center gap-1 border border-white/10">
                   <List size={13} />
-                  <span>Auction List ({auctions.length})</span>
+                  <span>Event List ({auctions.length})</span>
                 </button>
               </Link>
-              <Link href="/admin/core-engine/matches/add?eventType=non-match">
+              <Link href="/admin/core-engine/matches/add">
                 <button className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-extrabold text-xs transition-colors flex items-center gap-1 shadow-md">
                   <Plus size={13} />
-                  <span>Add Auction</span>
+                  <span>Add Event</span>
                 </button>
               </Link>
             </div>

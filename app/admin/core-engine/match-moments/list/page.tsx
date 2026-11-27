@@ -28,6 +28,7 @@ interface MatchMomentItem {
   id: string;
   momentId: string;
   matchId: string;
+  auctionId?: string;
   innings: number;
   phase?: string;
   overs: string;
@@ -38,6 +39,13 @@ interface MatchMomentItem {
   description?: string;
   createdAt?: number;
   status?: string;
+  set?: string;
+  auctionSet?: string;
+  momentType?: string;
+  player?: string;
+  playerName?: string;
+  price?: number;
+  buyingTeam?: string;
 }
 
 function MomentListContent() {
@@ -220,7 +228,7 @@ function MomentListContent() {
       <div className="p-4 rounded-2xl bg-[#111625] border border-white/10 grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
         <div>
           <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">
-            Filter by Event Anchor (Match or Auction)
+            Filter by Event Anchor (Match or Non-Match)
           </label>
           <select
             value={selectedMatchId}
@@ -228,8 +236,8 @@ function MomentListContent() {
             className="w-full bg-[#0a0d17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-medium"
           >
             <option value="">-- All Events --</option>
-            <optgroup label="🏏 Cricket Matches">
-              <option value="none">None (No Match / General Moments)</option>
+            <option value="none">None (No Match / General Moments)</option>
+            <optgroup label="🏏 Matches">
               {matches.map((m) => (
                 <option key={m.match_id} value={m.match_id}>
                   {m.team1} vs {m.team2}
@@ -237,7 +245,7 @@ function MomentListContent() {
               ))}
             </optgroup>
             {auctions.length > 0 && (
-              <optgroup label="🔨 Auction Events">
+              <optgroup label="🔨 Non-Match">
                 {auctions.map((a) => (
                   <option key={a.auctionId} value={a.auctionId}>
                     {a.title} ({a.league || "Auction"})
@@ -293,6 +301,31 @@ function MomentListContent() {
                   <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300">
                     {formatMomentTimingBadge(m)}
                   </span>
+                  {m.momentType && (
+                    <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-pink-500/15 border border-pink-500/30 text-pink-300">
+                      {m.momentType}
+                    </span>
+                  )}
+                  {(m.set || m.auctionSet) && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-white/5 text-amber-200 border border-white/5">
+                      {m.set || m.auctionSet}
+                    </span>
+                  )}
+                  {(m.player || m.playerName) && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-white/5 text-cyan-300 border border-white/5">
+                      Player: {m.player || m.playerName}
+                    </span>
+                  )}
+                  {m.price !== undefined && m.price !== null && (
+                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                      ₹{m.price.toLocaleString("en-IN")}
+                    </span>
+                  )}
+                  {m.buyingTeam && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-500/10 text-purple-300 border border-purple-500/20">
+                      Team: {m.buyingTeam}
+                    </span>
+                  )}
                   {m.score && (
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-white/5 text-gray-300 border border-white/5 font-mono">
                       Score: {m.score}

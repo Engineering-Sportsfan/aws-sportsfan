@@ -337,6 +337,14 @@ export function sortMatchMoments<T>(moments: T[]): T[] {
 
 /** Concise timing/phase badge for moment cards and dropdown options (avoids fake "Over " when non-over). */
 export function formatMomentTimingBadge(m: any): string {
+  if (m?.auctionId || m?.eventType === "auction" || /^AUC[#-]/i.test(String(m?.matchId || ""))) {
+    const p = String(m?.phase || "Auction").trim();
+    const setTag = String(m?.set || m?.auctionSet || "").trim();
+    const typeTag = String(m?.momentType || "").trim();
+    const details = [setTag, typeTag].filter(Boolean).join(" · ");
+    return details ? `${p} · ${details}` : p;
+  }
+
   const rank = getMomentTimelineRank(m);
   const oversStr = String(m?.overs ?? "").trim();
   const timing = String(m?.timingLabel || m?.preMatchOffset || m?.matchOverTimestamp || "").trim();

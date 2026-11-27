@@ -8,10 +8,8 @@ function AuctionAddRedirect() {
   const searchParams = useSearchParams();
 
   useEffect(() => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("eventType", "non-match");
-    router.replace(`/admin/core-engine/matches/add?${params.toString()}`);
-  }, [router, searchParams]);
+    router.replace("/admin/core-engine/matches/add");
+  }, [router]);
 
   return (
     <div className="min-h-[50vh] flex items-center justify-center text-gray-400 text-xs">

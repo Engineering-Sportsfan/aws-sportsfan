@@ -903,6 +903,13 @@ export async function POST(req: NextRequest) {
       description,
       status,
       isEdit,
+      set,
+      auctionSet,
+      momentType,
+      player,
+      playerName,
+      price,
+      buyingTeam,
     } = body;
 
     if (!event || !matchMoment) {
@@ -975,7 +982,19 @@ export async function POST(req: NextRequest) {
     const payload = {
       momentId: cleanMomentId,
       matchId: cleanMatchId,
-      ...(isAuction ? { auctionId: cleanMatchId, eventType: "auction" } : {}),
+      ...(isAuction
+        ? {
+            auctionId: cleanMatchId,
+            eventType: "auction",
+            set: set !== undefined ? String(set).trim() : auctionSet !== undefined ? String(auctionSet).trim() : undefined,
+            auctionSet: set !== undefined ? String(set).trim() : auctionSet !== undefined ? String(auctionSet).trim() : undefined,
+            momentType: momentType !== undefined ? String(momentType).trim() : undefined,
+            player: player !== undefined ? String(player).trim() : playerName !== undefined ? String(playerName).trim() : undefined,
+            playerName: player !== undefined ? String(player).trim() : playerName !== undefined ? String(playerName).trim() : undefined,
+            price: price !== undefined && price !== null && String(price).trim() !== "" ? Number(price) : undefined,
+            buyingTeam: buyingTeam !== undefined ? String(buyingTeam).trim() : undefined,
+          }
+        : {}),
       ...(resolvedSeriesId ? { seriesId: resolvedSeriesId } : {}),
       innings: resolvedInnings,
       phase: cleanPhase,
