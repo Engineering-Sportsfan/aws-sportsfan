@@ -21,7 +21,12 @@ export async function GET(req: NextRequest) {
 
   try {
     const auctionsMap = new Map<string, AuctionItem>();
-    const candidateTables = getCandidateTableNames(TABLES.MatchMoments);
+    const resolvedTable = TABLES.MatchMoments;
+    const candidateTables = Array.from(new Set([
+      resolvedTable,
+      "MatchMoments-dev",
+      "MatchMoments",
+    ])).filter(Boolean);
 
     // 1. Scan candidate DynamoDB MatchMoments tables for AUCTION#META
     for (const table of candidateTables) {

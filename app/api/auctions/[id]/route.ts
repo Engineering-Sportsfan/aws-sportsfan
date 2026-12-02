@@ -22,7 +22,12 @@ export async function GET(
       return NextResponse.json({ success: false, error: "Invalid auction ID" }, { status: 400 });
     }
 
-    const candidateTables = getCandidateTableNames(TABLES.MatchMoments);
+    const resolvedTable = TABLES.MatchMoments;
+    const candidateTables = Array.from(new Set([
+      resolvedTable,
+      "MatchMoments-dev",
+      "MatchMoments",
+    ])).filter(Boolean);
     let item: any = null;
 
     for (const table of candidateTables) {
@@ -85,7 +90,12 @@ export async function PUT(
     }
 
     const body = await req.json();
-    const candidateTables = getCandidateTableNames(TABLES.MatchMoments);
+    const resolvedTable = TABLES.MatchMoments;
+    const candidateTables = Array.from(new Set([
+      resolvedTable,
+      "MatchMoments-dev",
+      "MatchMoments",
+    ])).filter(Boolean);
     let existing: any = null;
 
     for (const table of candidateTables) {

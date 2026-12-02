@@ -67,7 +67,9 @@ export async function GET(req: NextRequest) {
     };
 
     // 1. Fetch from DynamoDB SocialAndContent table (with candidate table fallback)
-    const candidateTables = useGsi ? [TABLES.SocialAndContent] : getCandidateTableNames(TABLES.SocialAndContent);
+    const candidateTables = useGsi
+      ? [TABLES.SocialAndContent]
+      : Array.from(new Set([TABLES.SocialAndContent, "SocialAndContent-dev", "SocialAndContent"])).filter(Boolean);
     for (const table of candidateTables) {
       try {
         // Read every page: Limit is applied BEFORE the filter, so a single 100-row page returned a
@@ -195,7 +197,9 @@ export async function GET(req: NextRequest) {
     }
 
     // 1b. Fetch match loops from MatchMoments table (MatchMoments-dev, MatchMoments-release, MatchMoments)
-    const matchMomentTables = useGsi ? [TABLES.MatchMoments] : getCandidateTableNames(TABLES.MatchMoments);
+    const matchMomentTables = useGsi
+      ? [TABLES.MatchMoments]
+      : Array.from(new Set([TABLES.MatchMoments, "MatchMoments-dev", "MatchMoments"])).filter(Boolean);
     const rawSearchMatchId = searchParams.get("matchId");
     const rawSearchAuctionId = searchParams.get("auctionId");
     const cleanSearchMatchId = rawSearchMatchId ? rawSearchMatchId.replace(/^MATCH#/, "") : null;
