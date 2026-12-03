@@ -290,12 +290,19 @@ export async function GET(req: NextRequest) {
 
     const nextCursor = matches.length === limit ? matches[matches.length - 1].id : null;
 
-    return NextResponse.json({
-      success: true,
-      data,
-      count: data.length,
-      next_cursor: nextCursor,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        data,
+        count: data.length,
+        next_cursor: nextCursor,
+      },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120",
+        },
+      }
+    );
   } catch (err: any) {
     console.error("[matches GET] Error:", err);
     return NextResponse.json(

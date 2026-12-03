@@ -84,7 +84,9 @@ export async function GET(
         }
       }
 
-      return NextResponse.json(list);
+      return NextResponse.json(list, {
+        headers: { 'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=600' },
+      });
     }
 
     const slug = pathParams[0];
@@ -95,26 +97,29 @@ export async function GET(
       if (!athlete) {
         return NextResponse.json({ error: `Athlete ${slug} not found` }, { status: 404 });
       }
-      return NextResponse.json(athlete);
+      return NextResponse.json(athlete, {
+        headers: { 'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=600' },
+      });
     }
 
     if (pathParams.length === 2) {
       const subpath = pathParams[1];
       const athlete: any = await getAthleteBySlug(slug);
       
+      const publicCache = { headers: { 'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=600' } };
       switch (subpath) {
         case 'posts':
           // GET /api/v2/athletes/:slug/posts
-          return NextResponse.json(athlete?.postsContent ?? []);
+          return NextResponse.json(athlete?.postsContent ?? [], publicCache);
         case 'videos':
           // GET /api/v2/athletes/:slug/videos
-          return NextResponse.json(athlete?.videosContent ?? []);
+          return NextResponse.json(athlete?.videosContent ?? [], publicCache);
         case 'drops':
           // GET /api/v2/athletes/:slug/drops
-          return NextResponse.json(athlete?.dropsContent ?? []);
+          return NextResponse.json(athlete?.dropsContent ?? [], publicCache);
         case 'highlights':
           // GET /api/v2/athletes/:slug/highlights
-          return NextResponse.json(athlete?.highlights ?? []);
+          return NextResponse.json(athlete?.highlights ?? [], publicCache);
         default:
           break;
       }

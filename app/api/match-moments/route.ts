@@ -864,12 +864,19 @@ export async function GET(req: NextRequest) {
 
     const moments = sortMatchMoments(rawMoments);
 
-    return NextResponse.json({
-      success: true,
-      data: moments,
-      count: moments.length,
-      storageTable: "MatchMoments",
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        data: moments,
+        count: moments.length,
+        storageTable: "MatchMoments",
+      },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120",
+        },
+      }
+    );
   } catch (err: any) {
     console.error("[match-moments GET] Error:", err);
     return NextResponse.json(

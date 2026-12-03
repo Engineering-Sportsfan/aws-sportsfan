@@ -70,7 +70,14 @@ export async function GET() {
       ];
     }
 
-    return NextResponse.json({ success: true, channels });
+    return NextResponse.json(
+      { success: true, channels },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600",
+        },
+      }
+    );
   } catch (error) {
     console.error("[GET /api/admin/channels] error:", error);
     return NextResponse.json({ success: false, error: "Failed to fetch channels" }, { status: 500 });

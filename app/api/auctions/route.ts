@@ -137,12 +137,19 @@ export async function GET(req: NextRequest) {
     // Sort newest first
     results.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
 
-    return NextResponse.json({
-      success: true,
-      data: results.slice(0, limit),
-      count: results.length,
-      storageTable: "MatchMoments",
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        data: results.slice(0, limit),
+        count: results.length,
+        storageTable: "MatchMoments",
+      },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120",
+        },
+      }
+    );
   } catch (err: any) {
     console.error("[auctions GET] Error:", err);
     return NextResponse.json(

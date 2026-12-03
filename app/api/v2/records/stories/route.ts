@@ -37,7 +37,9 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    return NextResponse.json(stories);
+    return NextResponse.json(stories, {
+      headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' },
+    });
   } catch (error: any) {
     return NextResponse.json(
       { error: error.message || 'Internal Server Error' },

@@ -445,6 +445,11 @@ export async function GET(req: NextRequest) {
       deduplicatedVideos.push(item);
     }
 
+    const cacheHeader =
+      scheduledOnly || includeScheduled
+        ? "private, no-store"
+        : "public, s-maxage=60, stale-while-revalidate=300";
+
     return NextResponse.json(
       {
         success: true,
@@ -452,7 +457,7 @@ export async function GET(req: NextRequest) {
         mediaFiles: deduplicatedVideos,
         totalCount: deduplicatedVideos.length,
       },
-      { headers: { "Cache-Control": "no-store" } }
+      { headers: { "Cache-Control": cacheHeader } }
     );
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : "Unexpected error fetching FlipLONG videos";

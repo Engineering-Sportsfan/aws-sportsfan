@@ -34,7 +34,9 @@ export async function GET(
         const category = searchParams.get('category') || undefined;
         const sport = searchParams.get('sport') || undefined;
         const products = await storeService.getProducts(category, sport);
-        return NextResponse.json(products);
+        return NextResponse.json(products, {
+          headers: { 'Cache-Control': 'public, s-maxage=5, stale-while-revalidate=10' },
+        });
       }
 
       const productId = pathParams[1];
@@ -42,7 +44,9 @@ export async function GET(
       if (pathParams.length === 2) {
         // GET /api/v2/store/products/:id
         const product = await storeService.getProductById(productId);
-        return NextResponse.json(product);
+        return NextResponse.json(product, {
+          headers: { 'Cache-Control': 'public, s-maxage=5, stale-while-revalidate=10' },
+        });
       }
 
       if (pathParams.length === 3) {

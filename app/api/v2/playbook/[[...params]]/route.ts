@@ -80,7 +80,9 @@ export async function GET(
         }
       }
 
-      return NextResponse.json(list);
+      return NextResponse.json(list, {
+        headers: { 'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=600' },
+      });
     }
 
     const id = pathParams[0];
@@ -94,7 +96,9 @@ export async function GET(
       if (!week) {
         return NextResponse.json({ error: `Playbook week ${id} not found` }, { status: 404 });
       }
-      return NextResponse.json(week);
+      return NextResponse.json(week, {
+        headers: { 'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=600' },
+      });
     }
 
     if (pathParams.length === 2 && pathParams[1] === 'drops') {
@@ -104,7 +108,9 @@ export async function GET(
         week = await getWeekFromFirestore(id);
       }
       const drops = week?.drops ?? [];
-      return NextResponse.json(drops);
+      return NextResponse.json(drops, {
+        headers: { 'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=600' },
+      });
     }
 
     return NextResponse.json({ error: 'Not Found' }, { status: 404 });

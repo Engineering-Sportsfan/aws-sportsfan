@@ -63,7 +63,9 @@ export async function GET(
         }
       }
 
-      return NextResponse.json(list);
+      return NextResponse.json(list, {
+        headers: { 'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=600' },
+      });
     } else if (pathParams.length === 1) {
       // GET /api/v2/articles/:slug
       const slug = pathParams[0];
@@ -106,7 +108,9 @@ export async function GET(
       if (!articleData) {
         return NextResponse.json({ error: `Article "${slug}" not found` }, { status: 404 });
       }
-      return NextResponse.json(articleData);
+      return NextResponse.json(articleData, {
+        headers: { 'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=600' },
+      });
     }
 
     return NextResponse.json({ error: 'Not Found' }, { status: 404 });

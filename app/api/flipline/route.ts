@@ -584,12 +584,19 @@ export async function GET(req: NextRequest) {
       return true;
     });
 
-    return NextResponse.json({
-      success: true,
-      env: process.env.APP_ENV || "prod",
-      targetTable: TABLES.RealTimeChat,
-      data: cards,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        env: process.env.APP_ENV || "prod",
+        targetTable: TABLES.RealTimeChat,
+        data: cards,
+      },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=15, stale-while-revalidate=60",
+        },
+      }
+    );
   } catch (error) {
     console.error("Failed to fetch FlipLine cards:", error);
     return NextResponse.json({ success: false, error: String(error) }, { status: 500 });

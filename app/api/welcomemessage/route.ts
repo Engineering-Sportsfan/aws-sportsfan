@@ -193,11 +193,15 @@ export async function GET(req: NextRequest) {
 
     const medalTally = await getMedalTally();
 
-    const headers = {
-      "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
-      Pragma: "no-cache",
-      Expires: "0",
-    };
+    const headers: Record<string, string> = includeInactive
+      ? {
+          "Cache-Control": "private, no-store, no-cache, must-revalidate",
+          Pragma: "no-cache",
+          Expires: "0",
+        }
+      : {
+          "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120",
+        };
 
     // If a specific type was requested
     if (filterType === "morning_brief") {

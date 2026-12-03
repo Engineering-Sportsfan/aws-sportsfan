@@ -69,7 +69,14 @@ export async function GET() {
 
     sports.sort((a, b) => a.name.localeCompare(b.name));
 
-    return NextResponse.json({ success: true, sports });
+    return NextResponse.json(
+      { success: true, sports },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600",
+        },
+      }
+    );
   } catch (error) {
     console.error("[GET /api/admin/sports] error:", error);
     return NextResponse.json({ success: false, error: "Failed to fetch sports" }, { status: 500 });
