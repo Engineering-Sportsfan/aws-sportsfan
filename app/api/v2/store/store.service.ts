@@ -5,17 +5,40 @@ import { docClient } from '@/lib/dynamodb';
 import { GetCommand, PutCommand, UpdateCommand, DeleteCommand, QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { dispatchStoreNotification } from '@/lib/notifications';
 import { batchGetItems } from '@/lib/dynamodbBatch';
+import { cacheService } from '@/lib/cacheService';
+
+const STORE_PRODUCTS_CACHE_TTL_SECONDS = 5;
+const STORE_PRODUCTS_VERSION_KEY = 'store:products:ver';
+const storeProductsInflight = new Map<string, Promise<any[]>>();
 
 export class StoreService {
   constructor(
     private readonly db: Firestore,
   ) {}
 
+  private async getProductsCacheVersion(): Promise<string> {
+    const ver = await cacheService.get<string | number>(STORE_PRODUCTS_VERSION_KEY);
+    return ver ? String(ver) : '1';
+  }
+
+  private async invalidateProductsCache(): Promise<void> {
+    await cacheService.set(STORE_PRODUCTS_VERSION_KEY, String(Date.now()));
+  }
+
   // ==========================================
   // CATALOG & PRODUCTS (Phase 1 & 4)
   // ==========================================
 
   async getProducts(category?: string, sport?: string) {
+    const ver = await this.getProductsCacheVersion();
+    const cacheKey = `store:products:v1:${ver}:${category || ''}:${sport || ''}`;
+    const cached = await cacheService.get<any[]>(cacheKey);
+    if (cached) return cached;
+
+    const inflight = storeProductsInflight.get(cacheKey);
+    if (inflight) return inflight;
+
+    const run = (async () => {
     let products: any[] = [];
     let fetchedFromDynamo = false;
 
@@ -112,6 +135,16 @@ export class StoreService {
     );
 
     return finalProducts;
+    })();
+
+    storeProductsInflight.set(cacheKey, run);
+    try {
+      const result = await run;
+      await cacheService.set(cacheKey, result, STORE_PRODUCTS_CACHE_TTL_SECONDS);
+      return result;
+    } finally {
+      storeProductsInflight.delete(cacheKey);
+    }
   }
 
   private async checkAndCloseAuctionInline(productId: string, data: any): Promise<any> {
@@ -369,6 +402,7 @@ export class StoreService {
       console.warn('[StoreService createProduct] Firestore sync failed:', fsErr);
     }
 
+    await this.invalidateProductsCache();
     return { id: productId, success: true };
   }
 
@@ -657,6 +691,7 @@ export class StoreService {
       console.warn('[StoreService placeBid] Firestore sync failed:', fsErr);
     }
 
+    await this.invalidateProductsCache();
     return { success: true, currentBidPaise: amountPaise, endsAt, extended };
   }
 

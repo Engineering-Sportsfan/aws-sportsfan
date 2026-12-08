@@ -2,9 +2,23 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/firebaseAdmin";
 import { docClient } from "@/lib/dynamodb";
 import { TABLES } from "@/lib/tableNames";
+import { cacheService } from "@/lib/cacheService";
 import { ScanCommand, UpdateCommand, DeleteCommand } from "@aws-sdk/lib-dynamodb";
 
 export const dynamic = "force-dynamic";
+
+const USERS_CACHE_TTL_SECONDS = 120;
+const USERS_VERSION_KEY = "users:cache:ver";
+const usersInflight = new Map<string, Promise<any[]>>();
+
+async function getUsersCacheVersion(): Promise<string> {
+  const ver = await cacheService.get<string | number>(USERS_VERSION_KEY);
+  return ver ? String(ver) : "1";
+}
+
+async function invalidateUsersCache(): Promise<void> {
+  await cacheService.set(USERS_VERSION_KEY, String(Date.now()));
+}
 
 function parseTimestamp(val: any): number | null {
   if (val === null || val === undefined || val === "") return null;
@@ -106,6 +120,18 @@ function resolveUserLastLoginAt(u: any, resolvedCreatedAt: number | null): numbe
 
 export async function GET(req: NextRequest) {
   try {
+    const { searchParams } = new URL(req.url);
+    const skipCache = searchParams.get("fresh") === "true" || searchParams.get("noCache") === "true";
+    const ver = await getUsersCacheVersion();
+    const cacheKey = `users:list:v1:${ver}`;
+
+    let users: any[] | null = skipCache ? null : await cacheService.get<any[]>(cacheKey);
+    if (!users) {
+      const existingInflight = !skipCache ? usersInflight.get(cacheKey) : undefined;
+      if (existingInflight) {
+        users = await existingInflight;
+      } else {
+        const buildUsers = async () => {
     // 1. Scan DynamoDB IdentityAndAccess with full pagination
     let rawItems: any[] = [];
     let lastEvaluatedKey: Record<string, any> | undefined = undefined;
@@ -275,7 +301,22 @@ export async function GET(req: NextRequest) {
       return (b.lastLoginAt || 0) - (a.lastLoginAt || 0);
     });
 
-    const { searchParams } = new URL(req.url);
+    return users;
+        };
+
+        const runPromise = buildUsers();
+        if (!skipCache) {
+          usersInflight.set(cacheKey, runPromise);
+        }
+        try {
+          users = await runPromise;
+        } finally {
+          usersInflight.delete(cacheKey);
+        }
+        await cacheService.set(cacheKey, users, USERS_CACHE_TTL_SECONDS);
+      }
+    }
+
     if (searchParams.get("format") === "csv") {
       const escapeCsv = (val: any) => {
         if (val === null || val === undefined) return '""';
@@ -373,6 +414,8 @@ export async function PATCH(req: NextRequest) {
       console.warn("Firebase PATCH user sync notice:", fbErr);
     }
 
+    await invalidateUsersCache();
+
     return NextResponse.json({ success: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (error: unknown) {
     console.error("PATCH /api/users error:", error);
@@ -422,6 +465,8 @@ export async function DELETE(req: NextRequest) {
     } catch (fbErr) {
       console.warn("Firebase user delete notice:", fbErr);
     }
+
+    await invalidateUsersCache();
 
     return NextResponse.json({ success: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (error: unknown) {

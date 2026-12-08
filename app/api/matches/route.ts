@@ -6,12 +6,27 @@ import { validateMatchCreate, validateMatchUpdate } from "@/lib/validations/matc
 import { docClient } from "@/lib/dynamodb";
 import { dualWrite, getCandidateTableNames } from "@/lib/dualWrite";
 import { TABLES, getFirestoreCollection } from "@/lib/tableNames";
-import { getCoreEngineReferencedMatchIds, cleanMatchId, hasValidMatchTeams, normalizeMatchKey } from "@/lib/coreEngineScope";
+import { getCoreEngineReferencedMatchIds, invalidateCoreEngineScopeCache, cleanMatchId, hasValidMatchTeams, normalizeMatchKey } from "@/lib/coreEngineScope";
 import { generateAndPersistMatchPlayerSummaries } from "@/lib/matchPlayerSummary";
 import { deleteMatchPermanently } from "@/lib/matchDeleteService";
+import { cacheService } from "@/lib/cacheService";
 import { ScanCommand, GetCommand, PutCommand, QueryCommand, DeleteCommand } from "@aws-sdk/lib-dynamodb";
 
 export const dynamic = "force-dynamic";
+
+const MATCHES_CACHE_TTL_SECONDS = 60;
+const MATCHES_VERSION_KEY = "matches:cache:ver";
+const matchesInflight = new Map<string, Promise<any>>();
+
+async function getMatchesCacheVersion(): Promise<string> {
+  const ver = await cacheService.get<string | number>(MATCHES_VERSION_KEY);
+  return ver ? String(ver) : "1";
+}
+
+async function invalidateMatchesCache(): Promise<void> {
+  invalidateCoreEngineScopeCache();
+  await cacheService.set(MATCHES_VERSION_KEY, String(Date.now()));
+}
 
 // ─── GET /api/matches
 // Query params: tournament, gender, format, season, limit (default 50), after (cursor)
@@ -25,8 +40,42 @@ export async function GET(req: NextRequest) {
     const coreOnly = searchParams.get("coreOnly") === "true";
     const limit = Math.min(parseInt(searchParams.get("limit") ?? "50", 10), 1000);
     const after = searchParams.get("after");
+    const skipCache = searchParams.get("fresh") === "true" || searchParams.get("noCache") === "true";
 
   try {
+    const ver = await getMatchesCacheVersion();
+    const cacheKey = `matches:list:v1:${ver}:${JSON.stringify([
+      tournament || "",
+      gender || "",
+      format || "",
+      season || "",
+      seriesIdFilter || "",
+      coreOnly,
+      limit,
+      after || "",
+    ])}`;
+
+    if (!skipCache) {
+      const cached = await cacheService.get<any>(cacheKey);
+      if (cached) {
+        return NextResponse.json(cached, {
+          headers: {
+            "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120",
+          },
+        });
+      }
+      const inflight = matchesInflight.get(cacheKey);
+      if (inflight) {
+        const payload = await inflight;
+        return NextResponse.json(payload, {
+          headers: {
+            "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120",
+          },
+        });
+      }
+    }
+
+    const loadMatchesPayload = async () => {
     let matches: any[] = [];
     const seenIds = new Set<string>();
 
@@ -290,13 +339,28 @@ export async function GET(req: NextRequest) {
 
     const nextCursor = matches.length === limit ? matches[matches.length - 1].id : null;
 
+    return {
+      success: true,
+      data,
+      count: data.length,
+      next_cursor: nextCursor,
+    };
+    };
+
+    const runPromise = loadMatchesPayload();
+    if (!skipCache) {
+      matchesInflight.set(cacheKey, runPromise);
+    }
+    let payload: any;
+    try {
+      payload = await runPromise;
+    } finally {
+      matchesInflight.delete(cacheKey);
+    }
+    await cacheService.set(cacheKey, payload, MATCHES_CACHE_TTL_SECONDS);
+
     return NextResponse.json(
-      {
-        success: true,
-        data,
-        count: data.length,
-        next_cursor: nextCursor,
-      },
+      payload,
       {
         headers: {
           "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120",
@@ -444,6 +508,8 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  await invalidateMatchesCache();
+
   return NextResponse.json(
     {
       success: true,
@@ -554,6 +620,8 @@ export async function PUT(req: NextRequest) {
     }
   }
 
+  await invalidateMatchesCache();
+
   return NextResponse.json({
     success: true,
     match_id: rawId,
@@ -578,6 +646,8 @@ export async function DELETE(req: NextRequest) {
     if (!result.success) {
       return NextResponse.json({ success: false, error: result.error || "Failed to delete match" }, { status: 400 });
     }
+
+    await invalidateMatchesCache();
 
     return NextResponse.json({
       success: true,

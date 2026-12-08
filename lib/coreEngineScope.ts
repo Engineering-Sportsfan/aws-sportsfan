@@ -177,6 +177,21 @@ async function scanAllItems(
   return items;
 }
 
+const CORE_SCOPE_TTL_MS = 30_000;
+let matchScopeCache: { at: number; data: { matchMetaById: Map<string, any>; referencedHintsById: Map<string, CoreMatchHint>; coreMatchIds: Set<string> } } | null = null;
+let matchScopeInflight: Promise<{ matchMetaById: Map<string, any>; referencedHintsById: Map<string, CoreMatchHint>; coreMatchIds: Set<string> }> | null = null;
+let auctionScopeCache: { at: number; data: { auctionMetaById: Map<string, any>; coreAuctionIds: Set<string> } } | null = null;
+let auctionScopeInflight: Promise<{ auctionMetaById: Map<string, any>; coreAuctionIds: Set<string> }> | null = null;
+
+export function invalidateCoreEngineScopeCache(): void {
+  matchScopeCache = null;
+  auctionScopeCache = null;
+}
+
+const SOCIAL_SCOPE_PROJECTION =
+  "entityId, sk, matchId, match_id, auctionId, auction_id, #src, category, isMatchMoment, isAuctionMoment, momentId, matchTitle, title, sport, seriesId, tournament, home_team, away_team, teamA, teamB, matchDate, #dt, updatedAt, createdAt";
+const SOCIAL_SCOPE_ATTR_NAMES = { "#src": "source", "#dt": "date" };
+
 /**
  * Discover all Match IDs belonging to the active environment's Core Engine scope:
  * - MATCH#META records inside TABLES.MatchMoments
@@ -190,6 +205,14 @@ export async function getCoreEngineReferencedMatchIds(
   referencedHintsById: Map<string, CoreMatchHint>;
   coreMatchIds: Set<string>;
 }> {
+  if (client === docClient && matchScopeCache && Date.now() - matchScopeCache.at < CORE_SCOPE_TTL_MS) {
+    return matchScopeCache.data;
+  }
+  if (client === docClient && matchScopeInflight) {
+    return matchScopeInflight;
+  }
+
+  const run = (async () => {
   const matchMetaById = new Map<string, any>();
   const referencedHintsById = new Map<string, CoreMatchHint>();
   const coreMatchIds = new Set<string>();
@@ -253,6 +276,8 @@ export async function getCoreEngineReferencedMatchIds(
     scanAllItems(client, TABLES.SocialAndContent, {
       FilterExpression: "sk = :engMeta",
       ExpressionAttributeValues: { ":engMeta": "ENGAGEMENT#META" },
+      ProjectionExpression: SOCIAL_SCOPE_PROJECTION,
+      ExpressionAttributeNames: SOCIAL_SCOPE_ATTR_NAMES,
     }),
   ]);
 
@@ -291,7 +316,20 @@ export async function getCoreEngineReferencedMatchIds(
     upsertHint(mid, it);
   }
 
-  return { matchMetaById, referencedHintsById, coreMatchIds };
+  const data = { matchMetaById, referencedHintsById, coreMatchIds };
+  if (client === docClient) {
+    matchScopeCache = { at: Date.now(), data };
+  }
+  return data;
+  })();
+
+  if (client === docClient) {
+    matchScopeInflight = run.finally(() => {
+      matchScopeInflight = null;
+    });
+    return matchScopeInflight;
+  }
+  return run;
 }
 
 /**
@@ -306,6 +344,14 @@ export async function getCoreEngineReferencedAuctionIds(
   auctionMetaById: Map<string, any>;
   coreAuctionIds: Set<string>;
 }> {
+  if (client === docClient && auctionScopeCache && Date.now() - auctionScopeCache.at < CORE_SCOPE_TTL_MS) {
+    return auctionScopeCache.data;
+  }
+  if (client === docClient && auctionScopeInflight) {
+    return auctionScopeInflight;
+  }
+
+  const run = (async () => {
   const auctionMetaById = new Map<string, any>();
   const coreAuctionIds = new Set<string>();
 
@@ -324,6 +370,8 @@ export async function getCoreEngineReferencedAuctionIds(
     scanAllItems(client, TABLES.SocialAndContent, {
       FilterExpression: "sk = :engMeta",
       ExpressionAttributeValues: { ":engMeta": "ENGAGEMENT#META" },
+      ProjectionExpression: SOCIAL_SCOPE_PROJECTION,
+      ExpressionAttributeNames: SOCIAL_SCOPE_ATTR_NAMES,
     }),
   ]);
 
@@ -347,5 +395,18 @@ export async function getCoreEngineReferencedAuctionIds(
     if (aid) coreAuctionIds.add(aid);
   }
 
-  return { auctionMetaById, coreAuctionIds };
+  const data = { auctionMetaById, coreAuctionIds };
+  if (client === docClient) {
+    auctionScopeCache = { at: Date.now(), data };
+  }
+  return data;
+  })();
+
+  if (client === docClient) {
+    auctionScopeInflight = run.finally(() => {
+      auctionScopeInflight = null;
+    });
+    return auctionScopeInflight;
+  }
+  return run;
 }

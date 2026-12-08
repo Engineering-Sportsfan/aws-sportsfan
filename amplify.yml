@@ -16,6 +16,10 @@ frontend:
         - env | grep -e EMAIL >> .env.production || true
         - env | grep -e SMTP_ >> .env.production || true
         - env | grep -e NEXT_PUBLIC_ >> .env.production || true
+        - env | grep -e ENGAGEMENTS_GSI_ENABLED >> .env.production || true
+        - env | grep -e UPSTASH_REDIS_ >> .env.production || true
+        - env | grep -e APP_ENV >> .env.production || true
+        - env | grep -e CRON_SECRET >> .env.production || true
     build:
       commands:
         - npm run build

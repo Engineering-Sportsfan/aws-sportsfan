@@ -13,8 +13,22 @@ import {
 import { TABLES, getFirestoreCollection } from "@/lib/tableNames";
 import { FieldValue } from "firebase-admin/firestore";
 import { awardUserPoints } from "@/lib/userPoints";
+import { cacheService } from "@/lib/cacheService";
 
 export const dynamic = "force-dynamic";
+
+const COMMENTS_CACHE_TTL_SECONDS = 30;
+const COMMENTS_VERSION_KEY = "comments:cache:ver";
+const commentsInflight = new Map<string, Promise<any>>();
+
+async function getCommentsCacheVersion(): Promise<string> {
+  const ver = await cacheService.get<string | number>(COMMENTS_VERSION_KEY);
+  return ver ? String(ver) : "1";
+}
+
+async function invalidateCommentsCache(): Promise<void> {
+  await cacheService.set(COMMENTS_VERSION_KEY, String(Date.now()));
+}
 
 interface Comment {
   id?: string;
@@ -67,6 +81,24 @@ export async function GET(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    const skipCache = searchParams.get("fresh") === "true" || searchParams.get("noCache") === "true";
+    const ver = await getCommentsCacheVersion();
+    const cacheKey = `comments:list:v1:${ver}:${JSON.stringify([contentId || "", parentCommentId || "", limit])}`;
+
+    if (!skipCache) {
+      const cached = await cacheService.get<any>(cacheKey);
+      if (cached) {
+        return NextResponse.json(cached, { headers: { "Cache-Control": "no-store" } });
+      }
+      const inflight = commentsInflight.get(cacheKey);
+      if (inflight) {
+        const payload = await inflight;
+        return NextResponse.json(payload, { headers: { "Cache-Control": "no-store" } });
+      }
+    }
+
+    const loadCommentsPayload = async () => {
 
     let comments: Array<Record<string, unknown>> = [];
 
@@ -268,18 +300,34 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    return NextResponse.json(
-      {
-        success: true,
-        comments: formatted.slice(0, limit),
-        data: formatted.slice(0, limit),
-        total: formatted.length,
-        pagination: {
-          limit,
-          hasMore: formatted.length > limit,
-          nextCursor: null,
-        },
+    const payload = {
+      success: true,
+      comments: formatted.slice(0, limit),
+      data: formatted.slice(0, limit),
+      total: formatted.length,
+      pagination: {
+        limit,
+        hasMore: formatted.length > limit,
+        nextCursor: null,
       },
+    };
+    return payload;
+    };
+
+    const runPromise = loadCommentsPayload();
+    if (!skipCache) {
+      commentsInflight.set(cacheKey, runPromise);
+    }
+    let payload: any;
+    try {
+      payload = await runPromise;
+    } finally {
+      commentsInflight.delete(cacheKey);
+    }
+    await cacheService.set(cacheKey, payload, COMMENTS_CACHE_TTL_SECONDS);
+
+    return NextResponse.json(
+      payload,
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (error: unknown) {
@@ -432,6 +480,8 @@ export async function POST(req: NextRequest) {
         console.warn("[Comments POST] Points award notice:", ptsErr);
       });
     }
+
+    await invalidateCommentsCache();
 
     return NextResponse.json(
       {
@@ -617,6 +667,8 @@ async function handleUpdate(req: NextRequest) {
         });
       }
 
+      await invalidateCommentsCache();
+
       return NextResponse.json({
         success: true,
         comment: { id: commentId, commentId, ...commentData, likes, likeCount: likes, likedBy, updatedAt: now },
@@ -667,6 +719,8 @@ async function handleUpdate(req: NextRequest) {
       } catch (fbErr) {
         console.warn("Firebase update comment text notice:", fbErr);
       }
+
+      await invalidateCommentsCache();
 
       return NextResponse.json({
         success: true,
@@ -752,6 +806,8 @@ export async function DELETE(req: NextRequest) {
     } catch (fbErr) {
       console.warn("Firebase delete comment notice:", fbErr);
     }
+
+    await invalidateCommentsCache();
 
     return NextResponse.json({ success: true, message: "Comment deleted successfully" });
   } catch (error: unknown) {
