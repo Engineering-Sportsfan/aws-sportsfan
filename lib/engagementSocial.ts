@@ -2,6 +2,10 @@
 import { QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { docClient } from "@/lib/dynamodb";
 import { TABLES } from "@/lib/tableNames";
+import { cacheService } from "@/lib/cacheService";
+
+const STATS_CACHE_TTL_SECONDS = 30;
+const statsInflight = new Map<string, Promise<EngagementStats>>();
 
 export async function countRecords(
   engagementId: string,
@@ -63,6 +67,25 @@ export async function getEngagementStats(
   engagementId: string,
   opts: { consistent?: boolean } = {}
 ): Promise<EngagementStats> {
+  const useCache = !opts.consistent;
+  const cacheKey = `eng:stats:v1:${engagementId}`;
+
+  if (useCache) {
+    const cached = await cacheService.get<any>(cacheKey);
+    if (cached && typeof cached === "object") {
+      return {
+        ...cached,
+        userLikes: new Set<string>(Array.isArray(cached.userLikes) ? cached.userLikes : []),
+        userVotes: new Map<string, string>(Array.isArray(cached.userVotes) ? cached.userVotes : []),
+        userFollows: new Set<string>(Array.isArray(cached.userFollows) ? cached.userFollows : []),
+        userReminds: new Set<string>(Array.isArray(cached.userReminds) ? cached.userReminds : []),
+      };
+    }
+    const inflight = statsInflight.get(engagementId);
+    if (inflight) return inflight;
+  }
+
+  const computeStats = async (): Promise<EngagementStats> => {
   const stats: EngagementStats = {
     likes: 0,
     shares: 0,
@@ -186,6 +209,31 @@ export async function getEngagementStats(
     stats.socialLikes + stats.socialComments + stats.socialImpressions;
 
   return stats;
+  };
+
+  if (!useCache) {
+    return computeStats();
+  }
+
+  const runPromise = computeStats();
+  statsInflight.set(engagementId, runPromise);
+  try {
+    const stats = await runPromise;
+    await cacheService.set(
+      cacheKey,
+      {
+        ...stats,
+        userLikes: Array.from(stats.userLikes),
+        userVotes: Array.from(stats.userVotes.entries()),
+        userFollows: Array.from(stats.userFollows),
+        userReminds: Array.from(stats.userReminds),
+      },
+      STATS_CACHE_TTL_SECONDS
+    );
+    return stats;
+  } finally {
+    statsInflight.delete(engagementId);
+  }
 }
 
 // Same matching rules the vote route uses: a vote may be stored as the option id, its text/label/code,
